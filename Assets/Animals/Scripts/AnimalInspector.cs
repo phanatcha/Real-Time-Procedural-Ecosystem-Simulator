@@ -104,6 +104,8 @@ namespace Boreal.Animals
 
         void OnGUI()
         {
+            // IMGUI draws over every canvas, so it steps aside for the pause menu and the title splash.
+            if (PauseMenu.CoversScreen) return;
             if (!visible || selected == null) return;
             if (style == null)
             {

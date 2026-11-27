@@ -35,6 +35,10 @@ namespace Boreal.Core
         [Tooltip("Keeps the camera above the water surface, which has no underwater view. Zero disables the check.")]
         [Min(0f)] public float minimumHeightAboveWater = 1.5f;
 
+        // Set while a modal such as the pause menu is open: the camera stays put and every keyboard shortcut
+        // that checks IsTypingInUI is ignored.
+        public static bool InputBlocked { get; set; }
+
         float yaw;
         float pitch;
         bool isLooking;
@@ -56,6 +60,12 @@ namespace Boreal.Core
 
         void Update()
         {
+            if (InputBlocked)
+            {
+                SetLooking(false);
+                return;
+            }
+
             Mouse mouse = Mouse.current;
             if (mouse != null)
             {
@@ -161,9 +171,15 @@ namespace Boreal.Core
             Cursor.visible = !looking;
         }
 
-        // True while a text field such as the seed input has keyboard focus, so shortcuts should be ignored.
+        // True while a text field such as the seed input has keyboard focus, or a modal is open, so shortcuts should
+        // be ignored.
         public static bool IsTypingInUI()
         {
+            if (InputBlocked)
+            {
+                return true;
+            }
+
             GameObject selected = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             if (selected == null)
             {

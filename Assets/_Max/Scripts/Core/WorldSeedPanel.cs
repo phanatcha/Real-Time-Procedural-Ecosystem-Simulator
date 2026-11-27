@@ -548,7 +548,7 @@ namespace Boreal.Core
             return rect;
         }
 
-        static ColorBlock Tints(Color normal, Color hover, Color pressed)
+        public static ColorBlock Tints(Color normal, Color hover, Color pressed)
         {
             ColorBlock tints = ColorBlock.defaultColorBlock;
             tints.normalColor = normal;
@@ -562,7 +562,7 @@ namespace Boreal.Core
         }
 
         // Graphics are white, so the tints are the colours actually shown.
-        static void SetUpSelectable(Selectable selectable, Graphic target, ColorBlock tints)
+        public static void SetUpSelectable(Selectable selectable, Graphic target, ColorBlock tints)
         {
             selectable.targetGraphic = target;
             selectable.transition = Selectable.Transition.ColorTint;
@@ -642,7 +642,7 @@ namespace Boreal.Core
         }
 
         // A soft rounded rectangle whose solid middle is inset from the sprite's edges by the blur distance.
-        static Sprite ShadowSprite(float radius, float blur)
+        public static Sprite ShadowSprite(float radius, float blur)
         {
             return CachedSprite($"Shadow {radius} {blur}", () =>
             {
@@ -659,7 +659,7 @@ namespace Boreal.Core
             });
         }
 
-        static Sprite CircleSprite(float diameter)
+        public static Sprite CircleSprite(float diameter)
         {
             return CachedSprite($"Circle {diameter}", () =>
             {
