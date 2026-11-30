@@ -5,6 +5,12 @@
 // always include it.
 Shader "Hidden/Boreal/Glow"
 {
+    Properties
+    {
+        _GlowColor ("Glow Color", Color) = (0.18, 0.62, 0.56, 1)
+        _GlowExtrude ("Glow Extrude", Float) = 0
+    }
+
     SubShader
     {
         Tags { "RenderType" = "Transparent" "Queue" = "Transparent" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
@@ -24,12 +30,13 @@ Shader "Hidden/Boreal/Glow"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             float _BorealEyeshine;
+            half4 _GlowColor;
+            float _GlowExtrude;
 
             struct Attributes
             {
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
-                float4 color : COLOR;
             };
 
             struct Varyings
@@ -43,11 +50,13 @@ Shader "Hidden/Boreal/Glow"
             Varyings vert(Attributes input)
             {
                 Varyings output;
-                float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                float3 normalOS = normalize(input.normalOS);
+                float3 positionOS = input.positionOS.xyz + normalOS * _GlowExtrude;
+                float3 positionWS = TransformObjectToWorld(positionOS);
                 output.positionCS = TransformWorldToHClip(positionWS);
-                output.normalWS = TransformObjectToWorldNormal(input.normalOS);
+                output.normalWS = TransformObjectToWorldNormal(normalOS);
                 output.viewWS = GetWorldSpaceViewDir(positionWS);
-                output.color = input.color.rgb * _BorealEyeshine;
+                output.color = _GlowColor.rgb * _BorealEyeshine;
                 return output;
             }
 

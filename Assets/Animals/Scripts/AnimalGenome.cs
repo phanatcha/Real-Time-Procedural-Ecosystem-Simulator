@@ -187,7 +187,7 @@ namespace Boreal.Animals
 
         // How much one body site counts towards genetic distance, next to the numeric genes' weights (24 in
         // total: twenty-one genes at 1, diet at 3, the markers at 0). At 0.5 a whole full-size part of difference is about
-        // 0.018, under half the default species threshold (0.05). SpeciesManager.DefaultSpeciationThreshold describes how the weights and threshold were
+        // 0.018, under half the default species threshold (0.045). SpeciesManager.DefaultSpeciationThreshold describes how the weights and threshold were
         // calibrated.
         public const float BodySiteDistanceWeight = 0.5f;
 

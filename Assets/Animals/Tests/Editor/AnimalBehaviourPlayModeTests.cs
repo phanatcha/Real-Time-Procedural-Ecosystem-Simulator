@@ -1219,8 +1219,16 @@ namespace Boreal.Animals.Tests
             genome.SetPart(BodySite.Back, BodyPartType.Plates, 1f);
             SeekFood animal = CreateAnimal(Vector3.zero, genome, energyFraction: 0.9f, age: 50f);
             AnimalGenome necked = Genome();
+            necked[AnimalGene.NightVision] = 1f;
             necked.SetPart(BodySite.Head, BodyPartType.Neck, 1f);
             SeekFood neck = CreateAnimal(new Vector3(15f, 0f, 0f), necked, energyFraction: 0.9f, age: 50f);
+            AnimalGenome nightGlow = Genome(perk: AnimalPerk.Glow);
+            nightGlow[AnimalGene.NightVision] = 1f;
+            SeekFood glowing = CreateAnimal(new Vector3(-15f, 0f, 0f), nightGlow, energyFraction: 0.9f, age: 50f);
+            AnimalGenome stalkedEyes = Genome();
+            stalkedEyes[AnimalGene.NightVision] = 1f;
+            stalkedEyes.SetPart(BodySite.Head, BodyPartType.EyeStalks, 1f);
+            SeekFood stalked = CreateAnimal(new Vector3(-15f, 0f, 15f), stalkedEyes, energyFraction: 0.9f, age: 50f);
             for (int i = 0; i < 40; i++) yield return null;
 
             Assert.IsNull(animal.GetComponentInChildren<GrubbyMouth>(), "An animal without a neck had its mouth closed.");
@@ -1229,6 +1237,63 @@ namespace Boreal.Animals.Tests
             foreach (Transform bone in GrubbyLook.Current.rig.GetComponentsInChildren<Transform>(true)) if (bone.name == "jaw") restJaw = bone;
             Quaternion shut = restJaw.localRotation * Quaternion.AngleAxis(45f, Vector3.right);
             Assert.Less(Quaternion.Angle(jaw.localRotation, shut), 1f, "The mouth of an animal with a full-grown neck isn't shut.");
+
+            // A full-grown neck stretches high toward NeckReach with a proportioned head carrying eyes (white sclera +
+            // dark pupils) and lifts nocturnal eyeshine up onto the neck head.
+            Transform neckHeadPart = neck.transform.Find("Grubby Rig");
+            MeshRenderer neckRenderer = null;
+            Transform neckEyeshine = null;
+            foreach (Transform child in neckHeadPart.GetComponentsInChildren<Transform>())
+            {
+                if (child.name == "Grubby Part" && child.parent != null && child.parent.name == "socket_head")
+                    neckRenderer = child.GetComponent<MeshRenderer>();
+                else if (child.name == "Eyeshine")
+                    neckEyeshine = child;
+            }
+            Assert.IsNotNull(neckRenderer, "Necked Grubby has no part on socket_head.");
+            Assert.GreaterOrEqual(neckRenderer.sharedMaterials.Length, 5,
+                                  "Full-grown neck head should include skin, mouth, teeth, eye-white, and pupil submeshes.");
+            float bodyBottomY = neck.GetComponent<Collider>().bounds.min.y;
+            Assert.Greater(neckRenderer.bounds.max.y - bodyBottomY, 2.4f,
+                           "Full-grown neck should rise more than twice the body length above its underside.");
+            Assert.IsNotNull(neckEyeshine, "Night-eyed necked Grubby has no eyeshine.");
+            Assert.Greater(neckEyeshine.GetComponent<Renderer>().bounds.center.y - bodyBottomY, 2.2f,
+                           "Nocturnal eyeshine should sit up on the neck head rather than down on the body brow.");
+
+            // Eyeshine rides on socket_head (and rises onto eye stalks when present), and the glow shell is skinned to
+            // Grubby's rig on the skin submesh only, hiding again when an animal loses the glow perk or dies.
+            Transform glowingRig = glowing.transform.Find("Grubby Rig");
+            Transform staticGlow = glowing.transform.Find("Glow");
+            Assert.IsTrue(staticGlow == null || !staticGlow.gameObject.activeSelf, "Animated Grubby left a static glow shell on the root.");
+            Transform rigGlow = glowingRig.Find("Glow");
+            Assert.IsNotNull(rigGlow, "Glowing Grubby has no skinned glow shell on its rig.");
+            Assert.IsTrue(rigGlow.gameObject.activeSelf);
+            SkinnedMeshRenderer glowSkin = rigGlow.GetComponent<SkinnedMeshRenderer>();
+            Assert.IsNotNull(glowSkin);
+            Assert.IsNotNull(glowSkin.sharedMaterials[GrubbyLook.Current.skinSubmesh], "The skin submesh has no glow material.");
+            for (int sub = 0; sub < glowSkin.sharedMaterials.Length; sub++)
+            {
+                if (sub != GrubbyLook.Current.skinSubmesh)
+                    Assert.IsNull(glowSkin.sharedMaterials[sub], "Internal mouth/teeth submeshes should not glow.");
+            }
+            Transform staticEyes = glowing.transform.Find("Body Parts/Eyeshine");
+            Assert.IsTrue(staticEyes == null || !staticEyes.gameObject.activeSelf, "Animated Grubby left static eyeshine outside the rig.");
+            Transform browEyes = null, stalkEyes = null;
+            foreach (Transform child in glowingRig.GetComponentsInChildren<Transform>())
+                if (child.name == "Eyeshine") browEyes = child;
+            foreach (Transform child in stalked.transform.Find("Grubby Rig").GetComponentsInChildren<Transform>())
+                if (child.name == "Eyeshine") stalkEyes = child;
+            Assert.IsNotNull(browEyes, "Night-eyed Grubby has no eyeshine on its rig.");
+            Assert.AreEqual("socket_head", browEyes.parent.name, "Eyeshine should ride on socket_head.");
+            Assert.IsNotNull(stalkEyes, "Stalk-eyed Grubby has no eyeshine on its rig.");
+            Assert.Greater(stalkEyes.GetComponent<Renderer>().bounds.center.y,
+                           browEyes.GetComponent<Renderer>().bounds.center.y + 0.1f,
+                           "Eye stalks should lift the eyeshine onto the stalks' pupils.");
+
+            glowing.SetPerk(AnimalPerk.Glow, false);
+            Assert.IsFalse(rigGlow.gameObject.activeSelf, "Losing the glow perk should hide the skinned glow shell.");
+            glowing.SetPerk(AnimalPerk.Glow, true);
+            Assert.IsTrue(rigGlow.gameObject.activeSelf);
 
             Transform rig = animal.transform.Find("Grubby Rig");
             Assert.IsNotNull(rig, "The animal has no rig.");
@@ -1244,8 +1309,18 @@ namespace Boreal.Animals.Tests
             }
             Assert.AreEqual(3, parts, "Expected a part on each middle leg socket and one on the back.");
 
+            glowing.TakeDamage(10000f);
             animal.TakeDamage(10000f);
             yield return null;
+            foreach (GameObject body in Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None))
+            {
+                if (body.name != "Grubby Corpse") continue;
+                foreach (Transform child in body.GetComponentsInChildren<Transform>(true))
+                {
+                    if (child.name == "Glow" || child.name == "Eyeshine")
+                        Assert.IsFalse(child.gameObject.activeSelf, $"Dead corpse kept {child.name} active.");
+                }
+            }
             GameObject corpse = GameObject.Find("Grubby Corpse");
             Assert.IsNotNull(corpse, "The dead animal left no body.");
             Assert.IsTrue(animal == null, "The animal itself wasn't removed.");

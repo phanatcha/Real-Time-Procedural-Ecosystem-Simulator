@@ -185,17 +185,16 @@ namespace Boreal.Animals
         // The nocturnality gene (founders at 0.35) brought it from about 56 generations to 51.5 and was kept at 0.05.
         // Making perks rarer to gain (0.2% per birth) than to lose (2%, item 62) moved it to 66.5: under drift a perk
         // now reaches only a few per cent of the animals, so perks add much less to the distance between two animals.
-        // Kept at 0.05, which the Terrain scene also sets, since it is still within the calibration's band. The ageing
-        // onset gene (item 68) moved it to 71: one more gene makes every other difference count a little less. At
-        // 0.045 the same calibration gives 54.5 (0.04 gives 44.5), so lower it to 0.045, here and in the Terrain scene's
-        // Species Manager, before the next gene pushes it out of the band.
+        // Kept at 0.05 while still within the calibration's band, then the ageing onset gene (item 68) moved it to 71
+        // and the glow perk (item 76) to 65.5, near the top of the 40 to 75 band. Lowered to 0.045 here and in the
+        // Terrain scene's Species Manager, which puts the median first split at 59.5 generations (runs 26 to 84).
         // Re-run the calibration after adding a gene, body site or perk, or changing a mutation chance.
-        public const float DefaultSpeciationThreshold = 0.05f;
+        public const float DefaultSpeciationThreshold = 0.045f;
 
         [Header("Speciation")]
         [Tooltip("Genetic distance at which animals count as separate species: 0 means identical and 1 means " +
-                 "opposite ends of every gene's range. Lower values produce more species. The default, 0.05, " +
-                 "splits the first species after about 70 generations of neutral drift.")]
+                 "opposite ends of every gene's range. Lower values produce more species. The default, 0.045, " +
+                 "splits the first species after about 60 generations of neutral drift.")]
         [Range(0.005f, 0.5f)] public float speciationThreshold = DefaultSpeciationThreshold;
         [Tooltip("Simulated seconds between checks for species that have drifted into separate groups.")]
         [Min(1f)] public float speciesCensusInterval = 10f;
@@ -588,16 +587,63 @@ namespace Boreal.Animals
             return name;
         }
 
-        // Daughter species get a colour close to their parent's, so related species look alike while
-        // sister species stay distinguishable.
-        public static Color GenerateDaughterColor(Color parentColor)
+        // Daughter species take a clearly distinct hue shift from their parent and steer away from any other currently
+        // living species colours so simultaneous species remain easy to tell apart at a glance.
+        public static Color GenerateDaughterColor(Color parentColor, IEnumerable<Color> existingColors = null)
         {
             Color.RGBToHSV(parentColor, out float hue, out float saturation, out float brightness);
-            float hueShift = Random.Range(0.06f, 0.14f) * (Random.value < 0.5f ? -1f : 1f);
-            return Color.HSVToRGB(
-                Mathf.Repeat(hue + hueShift, 1f),
-                Mathf.Clamp(saturation + Random.Range(-0.15f, 0.15f), 0.35f, 1f),
-                Mathf.Clamp(brightness + Random.Range(-0.15f, 0.15f), 0.45f, 1f));
+
+            List<Vector3> occupied = null;
+            if (existingColors != null)
+            {
+                occupied = new List<Vector3>();
+                foreach (Color existing in existingColors)
+                {
+                    Color.RGBToHSV(existing, out float eh, out float es, out float ev);
+                    occupied.Add(new Vector3(eh, es, ev));
+                }
+            }
+
+            if (occupied == null || occupied.Count == 0)
+            {
+                float shift = Random.Range(0.18f, 0.42f) * (Random.value < 0.5f ? -1f : 1f);
+                return Color.HSVToRGB(
+                    Mathf.Repeat(hue + shift, 1f),
+                    Mathf.Clamp(saturation + Random.Range(-0.12f, 0.16f), 0.58f, 0.95f),
+                    Mathf.Clamp(brightness + Random.Range(-0.12f, 0.16f), 0.60f, 0.95f));
+            }
+
+            Color bestColor = parentColor;
+            float bestMinScore = -1f;
+            const int candidates = 16;
+            for (int i = 0; i < candidates; i++)
+            {
+                float direction = (i & 1) == 0 ? 1f : -1f;
+                float shift = Random.Range(0.18f, 0.44f) * direction;
+                float ch = Mathf.Repeat(hue + shift, 1f);
+                float cs = Mathf.Clamp(saturation + Random.Range(-0.14f, 0.18f), 0.58f, 0.95f);
+                float cv = Mathf.Clamp(brightness + Random.Range(-0.14f, 0.18f), 0.60f, 0.95f);
+
+                float minScore = float.MaxValue;
+                for (int j = 0; j < occupied.Count; j++)
+                {
+                    Vector3 other = occupied[j];
+                    float dh = Mathf.Abs(ch - other.x);
+                    if (dh > 0.5f) dh = 1f - dh; // circular hue distance in [0, 0.5]
+                    float ds = cs - other.y;
+                    float dv = cv - other.z;
+                    float score = dh * dh * 4f + ds * ds * 0.35f + dv * dv * 0.35f;
+                    if (score < minScore) minScore = score;
+                }
+
+                if (minScore > bestMinScore)
+                {
+                    bestMinScore = minScore;
+                    bestColor = Color.HSVToRGB(ch, cs, cv);
+                }
+            }
+
+            return bestColor;
         }
 
         // Fills results with the active animals that may be within radius of position: every one in the grid cells
@@ -950,7 +996,15 @@ namespace Boreal.Animals
 
                 string daughterName = GetNextSpeciesName();
                 Color parentColor = speciesColors.TryGetValue(speciesName, out Color color) ? color : members[0].speciesColor;
-                Color daughterColor = GenerateDaughterColor(parentColor);
+                List<Color> livingColors = new List<Color>(speciesColors.Count + 1) { parentColor };
+                foreach (KeyValuePair<string, Color> entry in speciesColors)
+                {
+                    if (speciesPopulation.TryGetValue(entry.Key, out int count) && count > 0)
+                    {
+                        livingColors.Add(entry.Value);
+                    }
+                }
+                Color daughterColor = GenerateDaughterColor(parentColor, livingColors);
 
                 speciesColors[daughterName] = daughterColor;
                 speciesPopulation[daughterName] = group.Count;

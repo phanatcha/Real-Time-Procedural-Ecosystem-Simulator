@@ -19,17 +19,21 @@ namespace Boreal.Animals
         static readonly Color GlowColor = new Color(0.18f, 0.62f, 0.56f);
         // The glow shell is the body's own mesh, this much larger, so the light spills a little past the outline.
         const float GlowShellScale = 1.08f;
+        // Normal offset (in Grubby's 1 m model space) that inflates a skinned glow shell by ~8% of body radius.
+        const float SkinnedGlowExtrude = 0.022f;
         const float PartShade = 0.7f;
         const int FramesToCheckLift = 30;
 
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         static readonly int ColorId = Shader.PropertyToID("_Color");
+        static readonly int GlowColorId = Shader.PropertyToID("_GlowColor");
+        static readonly int GlowExtrudeId = Shader.PropertyToID("_GlowExtrude");
         static readonly Dictionary<Color32, Material> materialsByColor = new Dictionary<Color32, Material>();
         static readonly Dictionary<PrimitiveType, Mesh> primitiveMeshes = new Dictionary<PrimitiveType, Mesh>();
+        static Mesh eyeSphereMesh;
         static Material eyeshineMaterial;
         static Material glowMaterial;
-        // One coloured copy of each body mesh for the glow shell, shared by every glowing animal.
-        static readonly Dictionary<Mesh, Mesh> glowMeshes = new Dictionary<Mesh, Mesh>();
+        static Material skinnedGlowMaterial;
 
         readonly List<CombineInstance> pieces = new List<CombineInstance>();
         AnimalGenome genome;
@@ -50,9 +54,10 @@ namespace Boreal.Animals
         {
             materialsByColor.Clear();
             primitiveMeshes.Clear();
+            eyeSphereMesh = null;
             eyeshineMaterial = null;
             glowMaterial = null;
-            glowMeshes.Clear();
+            skinnedGlowMaterial = null;
             fittedBodies.Clear();
         }
 
@@ -233,6 +238,23 @@ namespace Boreal.Animals
                     !grubby.TryGetSocketRest(socketName, out Matrix4x4 rest)) continue;
 
                 List<Vector3> points = PartVertices(part, frame, bodyScale, size, longestLegs);
+                List<GrubbyLook.Palette> palettes = new List<GrubbyLook.Palette>();
+                Dictionary<GrubbyLook.Palette, List<int>> triangles = new Dictionary<GrubbyLook.Palette, List<int>>();
+                for (int sub = 0; sub < part.knub.subMeshCount; sub++)
+                {
+                    GrubbyLook.Palette palette = part.palettes != null && sub < part.palettes.Length ? part.palettes[sub] : GrubbyLook.Palette.Body;
+                    if (!triangles.TryGetValue(palette, out List<int> list))
+                    {
+                        triangles[palette] = list = new List<int>();
+                        palettes.Add(palette);
+                    }
+                    list.AddRange(part.knub.GetTriangles(sub));
+                }
+                if (part.type == BodyPartType.Neck)
+                {
+                    AppendNeckEyes(size, bodyScale, points, triangles, palettes);
+                }
+
                 Matrix4x4 toBone = rest.inverse * rig.worldToLocalMatrix * partsSpace.localToWorldMatrix;
                 for (int i = 0; i < points.Count; i++) points[i] = toBone.MultiplyPoint3x4(points[i]);
 
@@ -260,18 +282,6 @@ namespace Boreal.Animals
                 }
                 else mesh.Clear();
                 mesh.SetVertices(points);
-                List<GrubbyLook.Palette> palettes = new List<GrubbyLook.Palette>();
-                Dictionary<GrubbyLook.Palette, List<int>> triangles = new Dictionary<GrubbyLook.Palette, List<int>>();
-                for (int sub = 0; sub < part.knub.subMeshCount; sub++)
-                {
-                    GrubbyLook.Palette palette = part.palettes != null && sub < part.palettes.Length ? part.palettes[sub] : GrubbyLook.Palette.Body;
-                    if (!triangles.TryGetValue(palette, out List<int> list))
-                    {
-                        triangles[palette] = list = new List<int>();
-                        palettes.Add(palette);
-                    }
-                    list.AddRange(part.knub.GetTriangles(sub));
-                }
                 mesh.subMeshCount = palettes.Count;
                 for (int sub = 0; sub < palettes.Count; sub++) mesh.SetTriangles(triangles[palettes[sub]], sub);
                 mesh.RecalculateNormals();
@@ -353,6 +363,13 @@ namespace Boreal.Animals
         public void LeaveCorpse()
         {
             if (rig == null || rigAnimator == null) return;
+            Transform glow = rig.Find(GlowObjectName);
+            if (glow != null) glow.gameObject.SetActive(false);
+            if (sockets.TryGetValue("socket_head", out Transform head))
+            {
+                Transform eyes = head.Find(EyeshineObjectName);
+                if (eyes != null) eyes.gameObject.SetActive(false);
+            }
             rig.SetParent(null, true);
             rig.name = "Grubby Corpse";
             rigAnimator.SetTrigger(DieId);
@@ -361,6 +378,113 @@ namespace Boreal.Animals
             corpse.drop = heldAboveGround;
             rig = null;
             rigAnimator = null;
+            rigSkin = null;
+        }
+
+        // Extra vertical shaft height (in Grubby's 1 m model space) so an adult full-grown neck reaches ~7 m off the
+        // ground into tall spruce shoots (more than double the imported mesh's height above the back).
+        const float NeckExtraModelHeight = 1.30f;
+        static readonly Vector3 NeckEyeGazeLeft = new Vector3(-0.08f, 0.05f, 0.995f).normalized;
+        static readonly Vector3 NeckEyeGazeRight = new Vector3(0.08f, 0.05f, 0.995f).normalized;
+
+        // Grubby's imported neck only rises ~0.68 model units above the back with a narrow 0.18-unit tip. Above the
+        // forehead collar (y <= 0.55), stretch the shaft smoothly along a gentle S-curve while forming and scaling a
+        // properly proportioned head (with its mouth and teeth) at the top.
+        static Vector3 ShapeNeckModelPoint(Vector3 knub, Vector3 grown, float size)
+        {
+            float shaftBlend = Mathf.Clamp01(size);
+            float headMorph = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.05f, 0.38f, shaftBlend));
+            float headMask = Mathf.SmoothStep(0.92f, 1.05f, grown.y);
+            Vector3 point = Vector3.LerpUnclamped(knub, grown, Mathf.Lerp(shaftBlend, headMorph, headMask));
+
+            float collarMask = Mathf.SmoothStep(0.55f, 0.66f, grown.y) * (1f - headMask);
+            if (collarMask > 0f)
+            {
+                const float shaftCenterZ = 0.295f;
+                float swell = 1f + 0.30f * shaftBlend * collarMask;
+                point.x *= swell;
+                point.z = shaftCenterZ + (point.z - shaftCenterZ) * swell;
+            }
+
+            // Pivot at the bottom of the feather zone (0.92) so Y stays strictly monotonic across the neck-to-chin join.
+            float headGrow = headMorph * (0.55f + 0.45f * shaftBlend) * headMask;
+            if (headGrow > 0f)
+            {
+                Vector3 headPivot = new Vector3(0f, 0.92f, 0.30f);
+                Vector3 headScale = Vector3.Lerp(Vector3.one, new Vector3(1.82f, 1.48f, 1.44f), headGrow);
+                point = headPivot + Vector3.Scale(point - headPivot, headScale);
+            }
+
+            // Stretch the shaft; every vertex of the head (grown.y >= 1.04) translates rigidly together at liftT = 1.
+            float shaftT = Mathf.Clamp01((grown.y - 0.55f) / (1.04f - 0.55f));
+            if (shaftT > 0f)
+            {
+                float liftT = Mathf.SmoothStep(0f, 1f, shaftT);
+                point.y += NeckExtraModelHeight * shaftBlend * liftT;
+                point.z += shaftBlend * (0.28f * liftT - 0.05f * Mathf.Sin(Mathf.PI * shaftT));
+            }
+
+            return point;
+        }
+
+        bool TryGetNeckEyes(float size, Vector3 bodyScale,
+                            out Vector3 leftEye, out Vector3 rightEye,
+                            out Vector3 leftPupil, out Vector3 rightPupil,
+                            out float eyeRadius, out float pupilRadius)
+        {
+            leftEye = rightEye = leftPupil = rightPupil = default;
+            eyeRadius = pupilRadius = 0f;
+            float shaftBlend = Mathf.Clamp01(size);
+            if (grubby == null || shaftBlend <= 0.16f) return false;
+
+            float eyeGrow = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.16f, 0.42f, shaftBlend)) * (0.74f + 0.26f * shaftBlend);
+            if (eyeGrow <= 0.001f) return false;
+
+            float metresPerModelUnit = grubbyScale * (Mathf.Abs(bodyScale.x) + Mathf.Abs(bodyScale.y) + Mathf.Abs(bodyScale.z)) / 3f;
+            eyeRadius = 0.036f * eyeGrow * metresPerModelUnit;
+            pupilRadius = 0.56f * eyeRadius;
+
+            Vector3 leftModel = ShapeNeckModelPoint(new Vector3(-0.033f, 0.688f, 0.292f), new Vector3(-0.041f, 1.216f, 0.598f), shaftBlend);
+            Vector3 rightModel = ShapeNeckModelPoint(new Vector3(0.033f, 0.688f, 0.292f), new Vector3(0.041f, 1.216f, 0.598f), shaftBlend);
+
+            leftEye = GrubbyPoint(leftModel, bodyScale) + NeckEyeGazeLeft * (0.04f * eyeRadius);
+            rightEye = GrubbyPoint(rightModel, bodyScale) + NeckEyeGazeRight * (0.04f * eyeRadius);
+            leftPupil = leftEye + NeckEyeGazeLeft * (0.55f * eyeRadius);
+            rightPupil = rightEye + NeckEyeGazeRight * (0.55f * eyeRadius);
+            return true;
+        }
+
+        void AppendNeckEyes(float size, Vector3 bodyScale, List<Vector3> vertices,
+                            Dictionary<GrubbyLook.Palette, List<int>> triangles,
+                            List<GrubbyLook.Palette> orderedPalettes)
+        {
+            if (!TryGetNeckEyes(size, bodyScale, out Vector3 leftEye, out Vector3 rightEye,
+                                out Vector3 leftPupil, out Vector3 rightPupil,
+                                out float eyeRadius, out float pupilRadius))
+            {
+                return;
+            }
+
+            Mesh sphere = EyeSphereMesh();
+            Vector3[] unitVertices = sphere.vertices;
+            int[] unitTriangles = sphere.triangles;
+
+            void AddSphere(Vector3 center, float radius, GrubbyLook.Palette palette)
+            {
+                if (!triangles.TryGetValue(palette, out List<int> list))
+                {
+                    triangles[palette] = list = new List<int>();
+                    orderedPalettes?.Add(palette);
+                }
+                int first = vertices.Count;
+                for (int i = 0; i < unitVertices.Length; i++) vertices.Add(center + unitVertices[i] * radius);
+                for (int i = 0; i < unitTriangles.Length; i++) list.Add(first + unitTriangles[i]);
+            }
+
+            AddSphere(leftEye, eyeRadius, GrubbyLook.Palette.EyeWhite);
+            AddSphere(rightEye, eyeRadius, GrubbyLook.Palette.EyeWhite);
+            AddSphere(leftPupil, pupilRadius, GrubbyLook.Palette.Pupil);
+            AddSphere(rightPupil, pupilRadius, GrubbyLook.Palette.Pupil);
         }
 
         // A part's points in the parts' space: its knub blended to its full-grown shape by size, and legs fitted to the
@@ -381,6 +505,15 @@ namespace Boreal.Animals
 
             Vector3[] knub = part.knub.vertices, grown = part.grown.vertices;
             List<Vector3> points = new List<Vector3>(knub.Length);
+            if (part.type == BodyPartType.Neck)
+            {
+                for (int i = 0; i < knub.Length; i++)
+                {
+                    points.Add(GrubbyPoint(ShapeNeckModelPoint(knub[i], grown[i], size), bodyScale));
+                }
+                return points;
+            }
+
             for (int i = 0; i < knub.Length; i++)
             {
                 Vector3 point = GrubbyPoint(Vector3.LerpUnclamped(knub[i], grown[i], blend), bodyScale);
@@ -419,6 +552,10 @@ namespace Boreal.Animals
                             : GrubbyLook.Palette.Body;
                         if (!triangles.TryGetValue(palette, out List<int> list)) triangles[palette] = list = new List<int>();
                         foreach (int vertex in part.knub.GetTriangles(sub)) list.Add(first + vertex);
+                    }
+                    if (part.type == BodyPartType.Neck)
+                    {
+                        AppendNeckEyes(size, bodyScale, vertices, triangles, null);
                     }
                 }
             }
@@ -537,20 +674,16 @@ namespace Boreal.Animals
 
         void OnDestroy()
         {
-            if (partsMesh != null)
+            static void ReleaseMesh(Mesh mesh)
             {
-                Destroy(partsMesh);
+                if (mesh == null) return;
+                if (Application.isPlaying) Destroy(mesh);
+                else DestroyImmediate(mesh);
             }
 
-            if (eyeshineMesh != null)
-            {
-                Destroy(eyeshineMesh);
-            }
-
-            foreach (Mesh mesh in rigPartMeshes)
-            {
-                if (mesh != null) Destroy(mesh);
-            }
+            ReleaseMesh(partsMesh);
+            ReleaseMesh(eyeshineMesh);
+            foreach (Mesh mesh in rigPartMeshes) ReleaseMesh(mesh);
         }
 
         void PreparePartsObject()
@@ -650,24 +783,38 @@ namespace Boreal.Animals
         public static float EyeshineStrength(float nightVision) =>
             Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.3f, 0.8f, nightVision));
 
-        // Two small dots high on the front of the body that glow in the dark for animals with night eyes, so the
-        // trait shows at a glance. Their brightness is in the vertex colour; the dark is a shader global DayClock
-        // sets, so nothing here runs per frame. An offspring starts with its parent's object; it gets its own mesh.
+        // Two small dots on the front of the head (or on the eye stalks' pupils) that glow in the dark for animals with
+        // night eyes, so the trait shows at a glance. On an animated Grubby they sit on socket_head so they nod and turn
+        // with the head. Their brightness is in the vertex colour; the dark is a shader global DayClock sets, so nothing
+        // here runs per frame. An offspring starts with its parent's object and gets its own mesh.
         void BuildEyeshine(BodyFrame frame)
         {
             Transform parts = partsFilter != null ? partsFilter.transform : null;
-            Transform eyes = parts != null ? parts.Find(EyeshineObjectName) : null;
+            Transform staticEyes = parts != null ? parts.Find(EyeshineObjectName) : null;
+            Transform headSocket = null;
+            Matrix4x4 headRest = Matrix4x4.identity;
+            bool onRig = IsAnimated && grubby != null &&
+                         sockets.TryGetValue("socket_head", out headSocket) &&
+                         grubby.TryGetSocketRest("socket_head", out headRest);
+            Transform rigEyes = headSocket != null ? headSocket.Find(EyeshineObjectName) : null;
+
             float strength = EyeshineStrength(genome[AnimalGene.NightVision]);
             if (strength <= 0f || parts == null || EyeshineMaterial() == null)
             {
-                if (eyes != null) eyes.gameObject.SetActive(false);
+                if (staticEyes != null) staticEyes.gameObject.SetActive(false);
+                if (rigEyes != null) rigEyes.gameObject.SetActive(false);
                 return;
             }
 
+            if (onRig && staticEyes != null) staticEyes.gameObject.SetActive(false);
+            else if (!onRig && rigEyes != null) rigEyes.gameObject.SetActive(false);
+
+            Transform parent = onRig ? headSocket : parts;
+            Transform eyes = onRig ? rigEyes : staticEyes;
             if (eyes == null)
             {
                 eyes = new GameObject(EyeshineObjectName).transform;
-                eyes.SetParent(parts, false);
+                eyes.SetParent(parent, false);
                 eyes.gameObject.layer = gameObject.layer;
                 eyes.gameObject.AddComponent<MeshFilter>();
                 MeshRenderer renderer = eyes.gameObject.AddComponent<MeshRenderer>();
@@ -677,28 +824,69 @@ namespace Boreal.Animals
                 renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
             }
 
+            eyes.localPosition = Vector3.zero;
+            eyes.localRotation = Quaternion.identity;
+            eyes.localScale = Vector3.one;
+            eyes.gameObject.layer = gameObject.layer;
             eyes.gameObject.SetActive(true);
             eyes.GetComponent<MeshRenderer>().sharedMaterial = EyeshineMaterial();
 
-            // On the front of the body's straight part, a little apart, sunk a little into the round surface.
+            Vector3 bodyScale = transform.lossyScale;
             float radius = 0.06f * frame.Unit;
-            float apart = 0.22f;
-            float forward = 0.5f * frame.Length * Mathf.Sqrt(1f - 4f * apart * apart) - 0.3f * radius;
-            CombineInstance[] dots = new CombineInstance[2];
-            for (int side = 0; side < 2; side++)
+            Vector3 leftPosition, rightPosition;
+            if (grubby != null &&
+                genome.GetPartType(BodySite.Head) == BodyPartType.EyeStalks &&
+                genome.GetPartSize(BodySite.Head) > 0f &&
+                TryGetEyeStalkPupils(genome.GetPartSize(BodySite.Head), bodyScale, out Vector3 leftPupil, out Vector3 rightPupil))
             {
-                Vector3 position = new Vector3(frame.CentreX + (side == 0 ? -apart : apart) * frame.Width,
-                                               frame.Bottom + 0.68f * frame.Height, frame.CentreZ + forward);
-                dots[side] = new CombineInstance
-                {
-                    mesh = PrimitiveMesh(PrimitiveType.Sphere),
-                    transform = Matrix4x4.TRS(position, Quaternion.identity, Vector3.one * 2f * radius)
-                };
+                radius = 0.045f * frame.Unit;
+                Vector3 nudge = Vector3.forward * (0.015f * frame.Unit);
+                leftPosition = leftPupil + nudge;
+                rightPosition = rightPupil + nudge;
             }
+            else if (grubby != null &&
+                     genome.GetPartType(BodySite.Head) == BodyPartType.Neck &&
+                     TryGetNeckEyes(genome.GetPartSize(BodySite.Head), bodyScale,
+                                    out _, out _, out Vector3 neckLeftPupil, out Vector3 neckRightPupil,
+                                    out _, out float neckPupilRadius))
+            {
+                radius = neckPupilRadius * 0.92f;
+                leftPosition = neckLeftPupil + NeckEyeGazeLeft * (neckPupilRadius * 0.18f);
+                rightPosition = neckRightPupil + NeckEyeGazeRight * (neckPupilRadius * 0.18f);
+            }
+            else if (grubby != null)
+            {
+                // Above Grubby's upper lip on the rounded brow, instead of down inside the mouth.
+                radius = 0.05f * frame.Unit;
+                leftPosition = GrubbyPoint(new Vector3(-0.11f, 0.50f, 0.43f), bodyScale);
+                rightPosition = GrubbyPoint(new Vector3(0.11f, 0.50f, 0.43f), bodyScale);
+            }
+            else
+            {
+                // Plain capsule: on the front of the body's straight part, a little apart and sunk into the surface.
+                float apart = 0.22f;
+                float forward = 0.5f * frame.Length * Mathf.Sqrt(1f - 4f * apart * apart) - 0.3f * radius;
+                leftPosition = new Vector3(frame.CentreX - apart * frame.Width, frame.Bottom + 0.68f * frame.Height, frame.CentreZ + forward);
+                rightPosition = new Vector3(frame.CentreX + apart * frame.Width, frame.Bottom + 0.68f * frame.Height, frame.CentreZ + forward);
+            }
+
+            CombineInstance[] dots =
+            {
+                new CombineInstance { mesh = PrimitiveMesh(PrimitiveType.Sphere), transform = Matrix4x4.TRS(leftPosition, Quaternion.identity, Vector3.one * 2f * radius) },
+                new CombineInstance { mesh = PrimitiveMesh(PrimitiveType.Sphere), transform = Matrix4x4.TRS(rightPosition, Quaternion.identity, Vector3.one * 2f * radius) }
+            };
 
             if (eyeshineMesh == null) eyeshineMesh = new Mesh { name = "Animal Eyeshine" };
             else eyeshineMesh.Clear();
             eyeshineMesh.CombineMeshes(dots, true, true);
+            if (onRig)
+            {
+                Matrix4x4 toBone = headRest.inverse * rig.worldToLocalMatrix * parts.localToWorldMatrix;
+                Vector3[] vertices = eyeshineMesh.vertices;
+                for (int i = 0; i < vertices.Length; i++) vertices[i] = toBone.MultiplyPoint3x4(vertices[i]);
+                eyeshineMesh.vertices = vertices;
+                eyeshineMesh.RecalculateBounds();
+            }
             Color32[] colours = new Color32[eyeshineMesh.vertexCount];
             Color32 colour = EyeshineColor * strength;
             for (int index = 0; index < colours.Length; index++) colours[index] = colour;
@@ -706,51 +894,117 @@ namespace Boreal.Animals
             eyes.GetComponent<MeshFilter>().sharedMesh = eyeshineMesh;
         }
 
+        bool TryGetEyeStalkPupils(float size, Vector3 bodyScale, out Vector3 left, out Vector3 right)
+        {
+            left = right = default;
+            if (grubby == null || grubby.parts == null) return false;
+            float blend = Mathf.Clamp01(size);
+            foreach (GrubbyLook.Part part in grubby.parts)
+            {
+                if (part.site != BodySite.Head || part.type != BodyPartType.EyeStalks ||
+                    part.knub == null || part.grown == null || part.palettes == null) continue;
+                int sub = System.Array.IndexOf(part.palettes, GrubbyLook.Palette.Pupil);
+                if (sub < 0 || sub >= part.knub.subMeshCount) continue;
+                Vector3[] knub = part.knub.vertices, grown = part.grown.vertices;
+                int[] indices = part.knub.GetTriangles(sub);
+                Vector3 leftSum = Vector3.zero, rightSum = Vector3.zero;
+                int leftCount = 0, rightCount = 0;
+                foreach (int index in indices)
+                {
+                    Vector3 model = Vector3.LerpUnclamped(knub[index], grown[index], blend);
+                    Vector3 point = GrubbyPoint(model, bodyScale);
+                    if (model.x < 0f) { leftSum += point; leftCount++; }
+                    else if (model.x > 0f) { rightSum += point; rightCount++; }
+                }
+                if (leftCount == 0 || rightCount == 0) return false;
+                left = leftSum / leftCount;
+                right = rightSum / rightCount;
+                return true;
+            }
+            return false;
+        }
+
         // An animal with the glow perk (item 76) gives off a soft blue-green light in the dark: a shell over its body,
-        // drawn added on top and faded in by the dark (Hidden/Boreal/Glow), so nothing runs per frame. The shell is a
-        // child of the body, so it grows and turns with it. An offspring starts with its parent's shell and hides it
-        // when it doesn't glow.
+        // drawn added on top and faded in by the dark (Hidden/Boreal/Glow), so nothing runs per frame. On an animated
+        // Grubby the shell is skinned to the rig's bones and extruded along its normals so it moves with every clip; on
+        // a static body it is a slightly scaled child mesh. Only the skin submesh glows, never internal mouth parts.
         void BuildGlow()
         {
-            Transform shell = transform.Find(GlowObjectName);
-            MeshFilter bodyFilter = GetComponent<MeshFilter>();
+            Transform staticShell = transform.Find(GlowObjectName);
+            Transform rigShell = rig != null ? rig.Find(GlowObjectName) : null;
             bool glows = genome != null && genome.IsValid && genome.HasPerk(AnimalPerk.Glow);
-            if (!glows || bodyFilter == null || bodyFilter.sharedMesh == null || GlowMaterial() == null)
+
+            if (IsAnimated && rigSkin != null && rigSkin.sharedMesh != null)
             {
-                if (shell != null) shell.gameObject.SetActive(false);
+                if (staticShell != null) staticShell.gameObject.SetActive(false);
+                if (!glows || SkinnedGlowMaterial() == null)
+                {
+                    if (rigShell != null) rigShell.gameObject.SetActive(false);
+                    return;
+                }
+
+                if (rigShell == null)
+                {
+                    rigShell = new GameObject(GlowObjectName).transform;
+                    rigShell.SetParent(rig, false);
+                    rigShell.gameObject.layer = gameObject.layer;
+                }
+                rigShell.localPosition = Vector3.zero;
+                rigShell.localRotation = Quaternion.identity;
+                rigShell.localScale = Vector3.one;
+                rigShell.gameObject.layer = gameObject.layer;
+                if (!rigShell.TryGetComponent(out SkinnedMeshRenderer skinned))
+                {
+                    skinned = rigShell.gameObject.AddComponent<SkinnedMeshRenderer>();
+                }
+                skinned.sharedMesh = rigSkin.sharedMesh;
+                skinned.rootBone = rigSkin.rootBone;
+                skinned.bones = rigSkin.bones;
+                skinned.localBounds = rigSkin.localBounds;
+                skinned.updateWhenOffscreen = false;
+                skinned.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                skinned.receiveShadows = false;
+                skinned.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+                skinned.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+
+                int count = Mathf.Max(1, rigSkin.sharedMesh.subMeshCount);
+                int skin = grubby != null ? Mathf.Clamp(grubby.skinSubmesh, 0, count - 1) : 0;
+                Material[] materials = new Material[count];
+                materials[skin] = SkinnedGlowMaterial();
+                skinned.sharedMaterials = materials;
+                rigShell.gameObject.SetActive(true);
                 return;
             }
 
-            if (shell == null)
+            if (rigShell != null) rigShell.gameObject.SetActive(false);
+            MeshFilter bodyFilter = GetComponent<MeshFilter>();
+            if (!glows || bodyFilter == null || bodyFilter.sharedMesh == null || GlowMaterial() == null)
             {
-                shell = new GameObject(GlowObjectName).transform;
-                shell.SetParent(transform, false);
-                shell.localScale = Vector3.one * GlowShellScale;
-                shell.gameObject.layer = gameObject.layer;
-                shell.gameObject.AddComponent<MeshFilter>();
-                MeshRenderer renderer = shell.gameObject.AddComponent<MeshRenderer>();
+                if (staticShell != null) staticShell.gameObject.SetActive(false);
+                return;
+            }
+
+            if (staticShell == null)
+            {
+                staticShell = new GameObject(GlowObjectName).transform;
+                staticShell.SetParent(transform, false);
+                staticShell.localScale = Vector3.one * GlowShellScale;
+                staticShell.gameObject.layer = gameObject.layer;
+                staticShell.gameObject.AddComponent<MeshFilter>();
+                MeshRenderer renderer = staticShell.gameObject.AddComponent<MeshRenderer>();
                 renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
                 renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
                 renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
             }
 
-            shell.gameObject.SetActive(true);
-            shell.GetComponent<MeshFilter>().sharedMesh = GlowMesh(bodyFilter.sharedMesh);
-            shell.GetComponent<MeshRenderer>().sharedMaterial = GlowMaterial();
-        }
-
-        static Mesh GlowMesh(Mesh body)
-        {
-            if (glowMeshes.TryGetValue(body, out Mesh mesh) && mesh != null) return mesh;
-            mesh = Instantiate(body);
-            mesh.name = body.name + " Glow";
-            Color32[] colours = new Color32[mesh.vertexCount];
-            Color32 colour = GlowColor;
-            for (int index = 0; index < colours.Length; index++) colours[index] = colour;
-            mesh.colors32 = colours;
-            glowMeshes[body] = mesh;
-            return mesh;
+            staticShell.gameObject.SetActive(true);
+            staticShell.GetComponent<MeshFilter>().sharedMesh = bodyFilter.sharedMesh;
+            int subMeshCount = Mathf.Max(1, bodyFilter.sharedMesh.subMeshCount);
+            int skinSubmesh = grubby != null ? Mathf.Clamp(grubby.skinSubmesh, 0, subMeshCount - 1) : 0;
+            Material[] staticMaterials = new Material[subMeshCount];
+            staticMaterials[skinSubmesh] = GlowMaterial();
+            staticShell.GetComponent<MeshRenderer>().sharedMaterials = staticMaterials;
         }
 
         static Material GlowMaterial()
@@ -758,10 +1012,31 @@ namespace Boreal.Animals
             if (glowMaterial == null)
             {
                 Shader shader = Shader.Find("Hidden/Boreal/Glow");
-                if (shader != null) glowMaterial = new Material(shader) { name = "Glow" };
+                if (shader != null)
+                {
+                    glowMaterial = new Material(shader) { name = "Glow" };
+                    glowMaterial.SetColor(GlowColorId, GlowColor);
+                    glowMaterial.SetFloat(GlowExtrudeId, 0f);
+                }
             }
 
             return glowMaterial;
+        }
+
+        static Material SkinnedGlowMaterial()
+        {
+            if (skinnedGlowMaterial == null)
+            {
+                Shader shader = Shader.Find("Hidden/Boreal/Glow");
+                if (shader != null)
+                {
+                    skinnedGlowMaterial = new Material(shader) { name = "Glow (Skinned)" };
+                    skinnedGlowMaterial.SetColor(GlowColorId, GlowColor);
+                    skinnedGlowMaterial.SetFloat(GlowExtrudeId, SkinnedGlowExtrude);
+                }
+            }
+
+            return skinnedGlowMaterial;
         }
 
         static Material EyeshineMaterial()
@@ -937,9 +1212,73 @@ namespace Boreal.Animals
             GameObject temporary = GameObject.CreatePrimitive(shape);
             temporary.SetActive(false);
             mesh = temporary.GetComponent<MeshFilter>().sharedMesh;
-            Destroy(temporary);
+            if (Application.isPlaying) Destroy(temporary);
+            else DestroyImmediate(temporary);
             primitiveMeshes[shape] = mesh;
             return mesh;
+        }
+
+        // Welded low-poly unit sphere (radius 1) without UV-seam vertex splits, so RecalculateNormals keeps smooth
+        // shading on eyeballs and pupils.
+        static Mesh EyeSphereMesh()
+        {
+            if (eyeSphereMesh != null) return eyeSphereMesh;
+
+            const int rings = 10;
+            const int segments = 16;
+            List<Vector3> verts = new List<Vector3>((rings - 1) * segments + 2) { Vector3.up };
+            for (int r = 1; r < rings; r++)
+            {
+                float polar = Mathf.PI * r / rings;
+                float sinP = Mathf.Sin(polar), cosP = Mathf.Cos(polar);
+                for (int s = 0; s < segments; s++)
+                {
+                    float azimuth = 2f * Mathf.PI * s / segments;
+                    verts.Add(new Vector3(sinP * Mathf.Sin(azimuth), cosP, sinP * Mathf.Cos(azimuth)));
+                }
+            }
+            int southIndex = verts.Count;
+            verts.Add(Vector3.down);
+
+            List<int> tris = new List<int>(rings * segments * 6);
+            void AddTri(int a, int b, int c)
+            {
+                Vector3 normal = Vector3.Cross(verts[b] - verts[a], verts[c] - verts[a]);
+                if (Vector3.Dot(normal, verts[a] + verts[b] + verts[c]) < 0f) (b, c) = (c, b);
+                tris.Add(a);
+                tris.Add(b);
+                tris.Add(c);
+            }
+
+            for (int s = 0; s < segments; s++)
+            {
+                int next = (s + 1) % segments;
+                AddTri(0, 1 + s, 1 + next);
+            }
+            for (int r = 0; r < rings - 2; r++)
+            {
+                int row = 1 + r * segments;
+                int nextRow = row + segments;
+                for (int s = 0; s < segments; s++)
+                {
+                    int next = (s + 1) % segments;
+                    AddTri(row + s, nextRow + s, nextRow + next);
+                    AddTri(row + s, nextRow + next, row + next);
+                }
+            }
+            int lastRow = 1 + (rings - 2) * segments;
+            for (int s = 0; s < segments; s++)
+            {
+                int next = (s + 1) % segments;
+                AddTri(lastRow + s, southIndex, lastRow + next);
+            }
+
+            eyeSphereMesh = new Mesh { name = "Grubby Eye Sphere" };
+            eyeSphereMesh.SetVertices(verts);
+            eyeSphereMesh.SetTriangles(tris, 0);
+            eyeSphereMesh.RecalculateNormals();
+            eyeSphereMesh.RecalculateBounds();
+            return eyeSphereMesh;
         }
 
         // One material per colour keeps every animal of a species drawable in the same batch.

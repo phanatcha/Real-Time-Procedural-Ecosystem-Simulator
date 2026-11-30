@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace Boreal.Animals.Tests
 {
@@ -123,6 +124,47 @@ namespace Boreal.Animals.Tests
 
             Assert.AreEqual(AnimalGenome.Distance(Base(), meatEater),
                             AnimalGenome.ClosestDistance(first, second), 1e-6f);
+        }
+
+        [Test]
+        public void DaughterSpeciesColorsStayDistinctFromParentAndLivingSpecies()
+        {
+            Random.State previous = Random.state;
+            try
+            {
+                Random.InitState(42);
+                Color founder = Color.HSVToRGB(0.56f, 0.78f, 0.88f);
+                List<Color> living = new List<Color> { founder };
+
+                for (int split = 0; split < 4; split++)
+                {
+                    Color parent = living[living.Count - 1];
+                    Color daughter = SpeciesManager.GenerateDaughterColor(parent, living);
+
+                    Color.RGBToHSV(parent, out float ph, out _, out _);
+                    Color.RGBToHSV(daughter, out float dh, out float ds, out float dv);
+
+                    float parentHueGap = Mathf.Abs(dh - ph);
+                    if (parentHueGap > 0.5f) parentHueGap = 1f - parentHueGap;
+                    Assert.GreaterOrEqual(parentHueGap, 0.175f, "Daughter hue should shift noticeably from its parent.");
+                    Assert.That(ds, Is.InRange(0.55f, 0.96f), "Daughter saturation should remain vibrant.");
+                    Assert.That(dv, Is.InRange(0.58f, 0.96f), "Daughter brightness should remain readable.");
+
+                    foreach (Color other in living)
+                    {
+                        Color.RGBToHSV(other, out float oh, out _, out _);
+                        float gap = Mathf.Abs(dh - oh);
+                        if (gap > 0.5f) gap = 1f - gap;
+                        Assert.GreaterOrEqual(gap, 0.08f, "Simultaneous living species should keep distinct hues.");
+                    }
+
+                    living.Add(daughter);
+                }
+            }
+            finally
+            {
+                Random.state = previous;
+            }
         }
     }
 }
