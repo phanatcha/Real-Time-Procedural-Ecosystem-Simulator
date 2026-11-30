@@ -96,6 +96,7 @@ namespace Boreal.Animals
         [SerializeField] private int shownPlantCount;
         [SerializeField] private int shownSeaPlantCount;
         [SerializeField] private int seaPlantsEaten;
+        [SerializeField] private int tidalFoodsEaten;
         [SerializeField] private int buriedPlantCount;
 
         // Plant sites whose seasonal values are refreshed per frame after the season moves on a step. Thousands of
@@ -113,9 +114,10 @@ namespace Boreal.Animals
             public bool isTall;
             // Ground plants only: the summer forest food it is drawn as (see ForestFoodLooks). Looks only.
             public ForestFood forestFood;
-            // Sea plants only: the biome they grow in (None on land), the depth of the water under them, and whether
-            // that is too deep to wade.
+            // Sea plants only: the biome they grow in (None on land), intertidal kind on the tidal flat (item 77),
+            // the depth of the water under them, and whether that is too deep to wade.
             public SeaBiome seaBiome;
+            public TidalFood tidalFood;
             public float waterDepth;
             public bool inDeepWater;
             // Progress towards the next plant, advancing only while the site is empty; 1 or more means a
@@ -158,9 +160,10 @@ namespace Boreal.Animals
             public readonly List<float> heights = new List<float>();
 
             // Sea plants, kept apart because they need no temperature lookup on the main thread: each one's spot on
-            // the water surface, its biome, the depth below it and the surface temperature.
+            // the water surface (or on the bed for tidal-flat food), its biome, intertidal kind, depth and temperature.
             public readonly List<Vector3> seaPositions = new List<Vector3>();
             public readonly List<SeaBiome> seaBiomes = new List<SeaBiome>();
+            public readonly List<TidalFood> seaTidalFoods = new List<TidalFood>();
             public readonly List<float> seaDepths = new List<float>();
             public readonly List<float> seaCelsius = new List<float>();
             public readonly List<EnvironmentSample> seaEnvironments = new List<EnvironmentSample>();
@@ -174,11 +177,12 @@ namespace Boreal.Animals
                 environments.Add(environment);
             }
 
-            public void AddSea(Vector3 surfacePosition, SeaBiome biome, float depth, float celsius,
+            public void AddSea(Vector3 surfacePosition, SeaBiome biome, TidalFood tidal, float depth, float celsius,
                                EnvironmentSample environment)
             {
                 seaPositions.Add(surfacePosition);
                 seaBiomes.Add(biome);
+                seaTidalFoods.Add(tidal);
                 seaDepths.Add(depth);
                 seaCelsius.Add(celsius);
                 seaEnvironments.Add(environment);
@@ -207,8 +211,10 @@ namespace Boreal.Animals
         public int ShownPlantCount => shownPlantCount;
         // Of the shown plants, those in the sea.
         public int ShownSeaPlantCount => shownSeaPlantCount;
-        // Sea plants eaten since the world was created.
+        // Sea plants (and tidal-flat seaweed/mussels) eaten since the world was created.
         public int SeaPlantsEaten => seaPlantsEaten;
+        // Intertidal mussels and seaweed eaten on the tidal flat since the world was created.
+        public int TidalFoodsEaten => tidalFoodsEaten;
         // Grown plants in shown tiles that snow or withered grass hides, so they aren't shown.
         public int BuriedPlantCount => buriedPlantCount;
 
@@ -235,6 +241,7 @@ namespace Boreal.Animals
             shownPlantCount = 0;
             shownSeaPlantCount = 0;
             seaPlantsEaten = 0;
+            tidalFoodsEaten = 0;
             buriedPlantCount = 0;
         }
 
@@ -331,7 +338,11 @@ namespace Boreal.Animals
                     // Eaten or spoiled. The plant destroys itself, so from the next frame it reads as null
                     // here; its site regrows from the zero set when it was planted either way. Plants don't spoil
                     // and hidden tiles let go of their plants themselves, so a plant still held here was eaten.
-                    if (site.seaBiome != SeaBiome.None && !ReferenceEquals(site.plant, null)) seaPlantsEaten++;
+                    if (site.seaBiome != SeaBiome.None && !ReferenceEquals(site.plant, null))
+                    {
+                        seaPlantsEaten++;
+                        if (site.tidalFood != TidalFood.None) tidalFoodsEaten++;
+                    }
                     site.plant = null;
                     // Burned ground grows nothing until it recovers, then starts regrowing from nothing.
                     if (site.disturbedUntil > Time.time) continue;
@@ -464,24 +475,30 @@ namespace Boreal.Animals
                 tile.sites.Add(site);
             }
 
-            // Sea plants float on the water, so animals reach them at the surface, and grow by the sea's own rules.
+            // Sea plants float on the water; tidal-flat mussels and seaweed sit directly on the bed (item 77).
+            const float TidalBedOffset = 0.25f;
             float wadingDepth = WaterAccess.WadingDepth;
             for (int index = 0; index < candidates.seaPositions.Count; index++)
             {
                 float growthRate = seaFood.GrowthRate(candidates.seaCelsius[index]);
                 if (growthRate < minimumGrowthRate) continue;
 
-                SeaFoodYield yield = seaFood.Yield(candidates.seaBiomes[index]);
+                TidalFood tidal = candidates.seaTidalFoods[index];
+                SeaFoodYield yield = tidal != TidalFood.None
+                    ? seaFood.TidalYield(tidal)
+                    : seaFood.Yield(candidates.seaBiomes[index]);
+                float offset = tidal != TidalFood.None ? TidalBedOffset : seaFoodSurfaceOffset;
                 PlantSite site = new PlantSite
                 {
-                    position = candidates.seaPositions[index] + Vector3.up * seaFoodSurfaceOffset,
+                    position = candidates.seaPositions[index] + Vector3.up * offset,
                     nutrition = baseNutrition * yield.nutrition,
                     sizeMultiplier = 1f,
                     regrowSeconds = baseRegrowSeconds * Mathf.Max(0.1f, yield.regrowth) / growthRate,
-                    heightAboveGround = seaFoodSurfaceOffset,
+                    heightAboveGround = offset,
                     seaBiome = candidates.seaBiomes[index],
+                    tidalFood = tidal,
                     waterDepth = candidates.seaDepths[index],
-                    inDeepWater = candidates.seaDepths[index] > wadingDepth,
+                    inDeepWater = tidal == TidalFood.None && candidates.seaDepths[index] > wadingDepth,
                     regrowProgress = 1f,
                     ground = candidates.seaEnvironments[index]
                 };
@@ -534,6 +551,34 @@ namespace Boreal.Animals
             return destroyed;
         }
 
+        // Washes away ground plants on low sea-coastal land flooded by a tsunami (item 77), holding back regrowth until
+        // recoverUntil (simulated Time.time). Inland lakes/rivers, tall spruce shoots and sea food are untouched.
+        public int WashCoast(float maxGroundHeight, float recoverUntil)
+        {
+            ResolveReferences();
+            TerrainEnvironmentSampler sampler = terrainWorld != null ? terrainWorld.Sampler : null;
+            float waterLevel = WaterAccess.SurfaceHeight;
+            int destroyed = 0;
+            foreach (FoodTile tile in tiles.Values)
+            {
+                if (tile.sites == null) continue;
+                foreach (PlantSite site in tile.sites)
+                {
+                    if (site.seaBiome != SeaBiome.None || site.isTall || site.ground.position.y > maxGroundHeight) continue;
+                    if (sampler != null && !FreshWater.IsSeaShore(sampler, site.ground, waterLevel)) continue;
+                    if (site.plant != null)
+                    {
+                        if (site.plant.IsAvailable) destroyed++;
+                        Destroy(site.plant.gameObject);
+                    }
+                    site.plant = null;
+                    site.regrowProgress = 0f;
+                    site.disturbedUntil = Mathf.Max(site.disturbedUntil, recoverUntil);
+                }
+            }
+            return destroyed;
+        }
+
         // Puts plants down on walkable ground within radius of centre, for god tools (item 31). They are eaten like
         // any plant but belong to no site, so nothing regrows where they stood. Returns how many were placed.
         public int DropPlants(Vector3 centre, float radius, int count)
@@ -562,18 +607,23 @@ namespace Boreal.Animals
             // Tall food is a wide, flat clump of leaves. Sea food is a flatter box floating at the surface, smaller for
             // plankton; animals eat by touching it, and SeaPlantLooks draws it as its biome's plant.
             Vector3 shape = site.isTall ? new Vector3(1.5f, 0.7f, 1.5f)
+                : site.tidalFood != TidalFood.None ? new Vector3(1.2f, 0.45f, 1.2f)
                 : site.seaBiome == SeaBiome.OpenSea ? new Vector3(0.7f, 0.25f, 0.7f)
                 : site.seaBiome != SeaBiome.None ? new Vector3(1.4f, 0.4f, 1.4f)
                 : Vector3.one;
             plantObject.transform.localScale = Vector3.Scale(scale, shape);
-            if (site.seaBiome != SeaBiome.None) plantObject.name = SeaFoodRules.PlantName(site.seaBiome);
+            if (site.tidalFood != TidalFood.None) plantObject.name = SeaFoodRules.TidalName(site.tidalFood);
+            else if (site.seaBiome != SeaBiome.None) plantObject.name = SeaFoodRules.PlantName(site.seaBiome);
             if (!plantObject.activeSelf) plantObject.SetActive(true);
 
-            // Plants stay until eaten; the next one starts growing once this one is gone.
+            // Plants stay until eaten; the next one starts growing once this one is gone. Mussels on the tidal flat are
+            // living shellfish (FoodType.Meat) that regrow on their stone without spoiling while alive.
             site.plant = plantObject.GetComponent<FoodItem>();
-            site.plant.Configure(FoodType.Plant, site.nutrition);
+            FoodType foodType = site.tidalFood == TidalFood.Mussels ? FoodType.Meat : FoodType.Plant;
+            site.plant.Configure(foodType, site.nutrition);
             site.plant.heightAboveGround = site.heightAboveGround;
             site.plant.seaBiome = site.seaBiome;
+            site.plant.tidalFood = site.tidalFood;
             site.plant.inDeepWater = site.inDeepWater;
             site.regrowProgress = 0f;
 
@@ -581,6 +631,10 @@ namespace Boreal.Animals
             {
                 DressAsShoots(plantObject);
                 AddSpruce(site);
+            }
+            else if (site.tidalFood != TidalFood.None)
+            {
+                SeaPlantLooks.DressTidal(plantObject, site.tidalFood, site.heightAboveGround);
             }
             else if (site.seaBiome == SeaBiome.None && FoodLooksReady(out Material material))
             {
@@ -812,12 +866,24 @@ namespace Boreal.Animals
                         }
                         else if (sea.enabled)
                         {
-                            // On water, the same spot can hold a sea plant instead, as often as its biome allows.
+                            // On the tidal flat (salt water up to 0.5 m deep, walkable bed), grow intertidal seaweed or
+                            // mussels on the bed itself (item 77); deeper water floats its biome's plant on the surface.
                             SeaBiome biome = sea.biomes.Classify(environment, out float depth, out float celsius);
-                            if (biome != SeaBiome.None && Hash01(seed, cellX, cellZ, 7) < sea.rules.Yield(biome).chance)
+                            bool onTidalFlat = biome != SeaBiome.None && !WaterAccess.IsFresh(environment) &&
+                                               depth <= DayCycle.SpringTide &&
+                                               environment.slopeDegrees <= Mathf.Clamp(maximumSlope, 0f, 60f);
+                            if (onTidalFlat)
                             {
-                                candidates.AddSea(new Vector3(position.x, sea.waterLevel, position.y), biome, depth,
-                                                  celsius, environment);
+                                TidalFood tidal = SeaFoodRules.ChooseTidalFood(biome, Hash01(seed, cellX, cellZ, 9));
+                                if (tidal != TidalFood.None && Hash01(seed, cellX, cellZ, 7) < sea.rules.TidalYield(tidal).chance)
+                                {
+                                    candidates.AddSea(environment.position, biome, tidal, depth, celsius, environment);
+                                }
+                            }
+                            else if (biome != SeaBiome.None && Hash01(seed, cellX, cellZ, 7) < sea.rules.Yield(biome).chance)
+                            {
+                                candidates.AddSea(new Vector3(position.x, sea.waterLevel, position.y), biome,
+                                                  TidalFood.None, depth, celsius, environment);
                             }
                         }
                     }

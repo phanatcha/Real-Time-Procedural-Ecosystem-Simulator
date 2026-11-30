@@ -143,8 +143,10 @@ namespace Boreal.Animals
 
         public bool CanReachFood(FoodItem food)
         {
-            // Food out in deep water is only for animals that can swim there.
-            if (food == null || (food.inDeepWater && !CanSwimDeepWater))
+            // Food out in deep water (or on a tidal flat submerged past wadingDepth by a tsunami) is only for swimmers.
+            bool tooDeepToWade = food != null &&
+                                 (food.inDeepWater || (food.tidalFood != TidalFood.None && WaterAccess.TidalFlatDeep));
+            if (food == null || (tooDeepToWade && !CanSwimDeepWater))
             {
                 return false;
             }

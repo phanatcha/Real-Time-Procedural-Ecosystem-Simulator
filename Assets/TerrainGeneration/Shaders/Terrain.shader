@@ -96,6 +96,9 @@ Shader "Custom/Terrain"
 
             // Set globally by SeasonalLook: snow lying on the ground in x, meadows dried to straw in y. Both 0 in summer.
             float4 _SeasonGround;
+            // Set globally by DayClock (item 77): sea-level offset and extra wet-shore height on the sea coast.
+            float _BorealSeaTide;
+            float _BorealSeaWetExtra;
 
             // Set globally by WildfireVisuals (Assets/Animals, item 79): one texel per 8 m fire cell over the habitable
             // square, laid out like the heatmap: flames now in r, charred ground in g, embers in b (alpha is the canopy,
@@ -109,6 +112,7 @@ Shader "Custom/Terrain"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
+                float2 uv2 : TEXCOORD1;
             };
 
             struct Varyings
@@ -116,6 +120,7 @@ Shader "Custom/Terrain"
                 float4 positionHCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS : TEXCOORD1;
+                float sea : TEXCOORD2;
                 float fogFactor : TEXCOORD3;
             };
 
@@ -282,6 +287,7 @@ Shader "Custom/Terrain"
                 Varyings OUT;
                 OUT.positionWS = TransformObjectToWorld(IN.positionOS.xyz);
                 OUT.normalWS = normalize(TransformObjectToWorldNormal(IN.normalOS));
+                OUT.sea = IN.uv2.x;
                 OUT.positionHCS = TransformWorldToHClip(OUT.positionWS);
                 OUT.fogFactor = ComputeFogFactor(OUT.positionHCS.z);
                 return OUT;
@@ -343,8 +349,11 @@ Shader "Custom/Terrain"
                     shadingNormal = PerturbNormal(normalWS, IN.positionWS, bumpHeight * bumpStrength * near);
                 }
 
-                // Metres below the water surface (negative above it).
-                float waterDepth = _TerrainWaterHeight - IN.positionWS.y;
+                // Metres below the water surface (negative above it). On the sea coast (IN.sea) the water line and wet
+                // shore move with tides and tsunamis, while rivers and lakes stay at _TerrainWaterHeight.
+                float waterHeight = _TerrainWaterHeight + IN.sea * _BorealSeaTide;
+                float wetShore = _TerrainWetShore + IN.sea * _BorealSeaWetExtra;
+                float waterDepth = waterHeight - IN.positionWS.y;
                 if (_TerrainWaterSurface > 0.5)
                 {
                     // The surface drawn on top supplies the blue, so beds become sand at the shore and silt deeper down.
@@ -354,8 +363,8 @@ Shader "Custom/Terrain"
                     if (_SeaBedStrength > 0.0) bed = PaintSeaBed(bed, IN.positionWS.xz);
                     albedo = lerp(albedo, bed, underwater);
 
-                    // Damp, darker ground in a thin band just above the water line.
-                    float wet = 1.0 - smoothstep(0.0, max(_TerrainWetShore, 0.001), -waterDepth);
+                    // Damp, darker ground in a thin band just above the water line, wider as high tide or a wave recedes.
+                    float wet = 1.0 - smoothstep(0.0, max(wetShore, 0.001), -waterDepth);
                     albedo *= 1.0 - 0.3 * wet * (1.0 - underwater);
                 }
 

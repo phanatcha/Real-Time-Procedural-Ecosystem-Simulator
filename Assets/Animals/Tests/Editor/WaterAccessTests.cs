@@ -264,6 +264,65 @@ namespace Boreal.Animals.Tests
             }
         }
 
+        [Test]
+        public void LowShoreAndTidalFlatTrianglesHaveTheirOwnAreas()
+        {
+            WaterAccess.Corner land = WaterAccess.Corner.Land;
+            WaterAccess.Corner lowShore = WaterAccess.Corner.LowShore;
+            WaterAccess.Corner tidalFlat = WaterAccess.Corner.TidalFlat(0.3f);
+            WaterAccess.Corner deeperSea = WaterAccess.Corner.Water(0.8f);
+
+            Assert.AreEqual(WaterAccess.Surface.LowShore, WaterAccess.ClassifyTriangle(land, lowShore, land, WadingDepth));
+            Assert.AreEqual(WaterAccess.Surface.TidalFlat,
+                            WaterAccess.ClassifyTriangle(lowShore, tidalFlat, tidalFlat, WadingDepth));
+            Assert.AreEqual(WaterAccess.Surface.ShallowWater,
+                            WaterAccess.ClassifyTriangle(tidalFlat, deeperSea, tidalFlat, WadingDepth),
+                            "beyond the spring low-tide mark the bed stays under shallow water");
+            Assert.AreEqual(WaterAccess.LowShoreArea, WaterAccess.AreaOf(WaterAccess.Surface.LowShore));
+            Assert.AreEqual(WaterAccess.TidalFlatArea, WaterAccess.AreaOf(WaterAccess.Surface.TidalFlat));
+        }
+
+        [Test]
+        public void TideFlipsLowShoreAndTidalFlatAccessAndTsunamiClosesThemToWaders()
+        {
+            int lowShoreBit = 1 << WaterAccess.LowShoreArea;
+            int tidalFlatBit = 1 << WaterAccess.TidalFlatArea;
+            int freshShallowBit = 1 << WaterAccess.FreshShallowWaterArea;
+            try
+            {
+                WaterAccess.SetTide(0f);
+                Assert.IsFalse(WaterAccess.TidalFlatExposed);
+                Assert.IsFalse(WaterAccess.LowShoreFlooded);
+                Assert.AreNotEqual(0, WaterAccess.WalkableAreas & lowShoreBit, "low shore is dry at mean sea level");
+                Assert.AreEqual(0, WaterAccess.WalkableAreas & tidalFlatBit, "tidal flat is submerged at mean sea level");
+                Assert.AreNotEqual(0, WaterAccess.AreaMask(false) & tidalFlatBit, "waders may still wade the flat");
+
+                WaterAccess.SetTide(-0.45f);
+                Assert.IsTrue(WaterAccess.TidalFlatExposed);
+                Assert.AreNotEqual(0, WaterAccess.WalkableAreas & tidalFlatBit, "low tide opens the tidal flat as dry ground");
+                WaterAccess.SetTide(-0.14f);
+                Assert.IsTrue(WaterAccess.TidalFlatExposed, "hysteresis keeps the flat open while tide turns");
+
+                WaterAccess.SetTide(0.45f);
+                Assert.IsFalse(WaterAccess.TidalFlatExposed);
+                Assert.IsTrue(WaterAccess.LowShoreFlooded);
+                Assert.AreEqual(0, WaterAccess.WalkableAreas & lowShoreBit, "high tide floods the low shore");
+                Assert.AreNotEqual(0, WaterAccess.AreaMask(false) & lowShoreBit, "high tide on the low shore is still wadeable");
+
+                WaterAccess.SetTide(2.5f);
+                Assert.IsTrue(WaterAccess.TidalFlatDeep);
+                Assert.IsTrue(WaterAccess.LowShoreDeep);
+                Assert.AreEqual(0, WaterAccess.AreaMask(false) & tidalFlatBit, "tsunami closes deep flat to non-swimmers");
+                Assert.AreEqual(0, WaterAccess.AreaMask(false) & lowShoreBit, "tsunami closes deep low shore to non-swimmers");
+                Assert.AreNotEqual(0, WaterAccess.AreaMask(true) & tidalFlatBit, "swimmers still cross everything");
+                Assert.AreNotEqual(0, WaterAccess.AreaMask(false) & freshShallowBit, "inland lakes and rivers do not surge");
+            }
+            finally
+            {
+                WaterAccess.SetTide(0f);
+            }
+        }
+
         static AnimalGenome CreateFounder()
         {
             AnimalGenome genome = AnimalGenome.Create();

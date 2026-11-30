@@ -99,7 +99,7 @@ namespace Boreal.Animals
             if (sparks == null) return;
 
             ParticleSystem.EmitParams emit = new ParticleSystem.EmitParams();
-            float surface = WaterAccess.SurfaceHeight + 0.05f;
+            float surface = WaterAccess.CurrentSeaHeight + 0.05f;
             for (int i = 0; i < count; i++)
             {
                 Vector3 along = Vector3.Lerp(from, to, Random.value);

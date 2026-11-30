@@ -295,7 +295,7 @@ namespace Boreal.Animals
             string speed = manager.IsSafetyPaused ? "<color=#ff7070>SAFETY PAUSED</color> (press 1-5 to resume)"
                 : manager.simulationSpeed <= 0f ? "<color=#ffd060>PAUSED</color>"
                 : $"{manager.simulationSpeed:0.#}x (achieved {manager.AchievedSimulationSpeed:0.#}x)";
-            text.Append($"<b>Speed</b> {speed}    1-5: 1x 5x 10x 20x 50x   P: pause   H: hide   G: chart   T: species tree   M: family lines   K: god tools   N: day view   click an animal to inspect it, F follows it\n");
+            text.Append($"<b>Speed</b> {speed}    1-5: 1x 5x 10x 20x 50x   P: pause   H: hide   G: chart   C: trait charts   T: species tree   M: family lines   K: god tools   N: day view   click an animal to inspect it, F follows it\n");
             if (manager.IsSafetyPaused)
             {
                 text.Append($"   <color=#ff9090>{manager.LastSafetyPauseReason}</color>\n");
@@ -353,7 +353,7 @@ namespace Boreal.Animals
                         $"{manager.AverageGeneration:0.0} on average, newest {manager.HighestGeneration}\n");
             text.Append($"<b>Species</b> {manager.SpeciesAliveCount} alive, {speciesEver} ever, {extinct} extinct    " +
                         $"(a group splits off once it is {manager.speciationThreshold:0.###} apart genetically, " +
-                        "after about 70 generations of drift alone)\n");
+                        "after about 60 generations of drift alone)\n");
 
             AppendLargestSpecies(manager);
             return text.ToString().TrimEnd();
@@ -500,7 +500,8 @@ namespace Boreal.Animals
         {
             if (!foodSpawner.growSeaFood || !WaterAccess.HasWater) return "";
 
-            return $" ({foodSpawner.ShownSeaPlantCount} in the sea, {foodSpawner.SeaPlantsEaten} sea plants eaten)";
+            string tidal = foodSpawner.TidalFoodsEaten > 0 ? $", {foodSpawner.TidalFoodsEaten} tidal" : "";
+            return $" ({foodSpawner.ShownSeaPlantCount} in the sea, {foodSpawner.SeaPlantsEaten} sea foods eaten{tidal})";
         }
 
         static string DescribeAnimalsInWater(SpeciesManager manager)

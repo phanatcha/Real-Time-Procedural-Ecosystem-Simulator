@@ -47,6 +47,8 @@ namespace Boreal.Animals
         [Tooltip("The sea biome a sea plant grows in; None on land. Sea plants float at the water surface, so their " +
                  "ground position is on the water.")]
         public SeaBiome seaBiome;
+        [Tooltip("Intertidal seaweed or mussels sitting on the tidal flat (item 77); None elsewhere.")]
+        public TidalFood tidalFood;
         [Tooltip("Grows in water too deep to wade, so only animals that can swim in deep water can reach it.")]
         public bool inDeepWater;
 

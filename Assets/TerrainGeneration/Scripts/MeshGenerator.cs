@@ -7,13 +7,24 @@ namespace Boreal.TerrainGeneration
 
 
 		public static MeshData GenerateTerrainMesh(float[,] heightMap, MeshSettings meshSettings, int levelOfDetail) {
+			return GenerateTerrainMesh(new HeightMap(heightMap, 0f, 0f), meshSettings, levelOfDetail, float.NegativeInfinity);
+		}
+
+		public static MeshData GenerateTerrainMesh(HeightMap fullHeightMap, MeshSettings meshSettings, int levelOfDetail,
+			float waterHeight, TerrainEnvironmentSampler sampler = null, Vector2 chunkCentre = default) {
+
+			float[,] heightMap = fullHeightMap.values;
+			float[,] seaMask = !float.IsInfinity(waterHeight) && !float.IsNaN(waterHeight)
+				? FreshWater.SeaMask(fullHeightMap, waterHeight, meshSettings.meshScale, sampler, chunkCentre,
+					meshSettings.meshWorldSize, out _)
+				: null;
 
 			int skipIncrement = (levelOfDetail == 0)?1:levelOfDetail * 2;
 			int numVertsPerLine = meshSettings.numVertsPerLine;
 
 			Vector2 topLeft = new Vector2 (-1, 1) * meshSettings.meshWorldSize / 2f;
 
-			MeshData meshData = new MeshData (numVertsPerLine, skipIncrement, meshSettings.useFlatShading);
+			MeshData meshData = new MeshData (numVertsPerLine, skipIncrement, meshSettings.useFlatShading, seaMask != null);
 
 			int[,] vertexIndicesMap = new int[numVertsPerLine, numVertsPerLine];
 			int meshVertexIndex = 0;
@@ -47,6 +58,7 @@ namespace Boreal.TerrainGeneration
 						Vector2 percent = new Vector2 (x - 1, y - 1) / (numVertsPerLine - 3);
 						Vector2 vertexPosition2D = topLeft + new Vector2(percent.x,-percent.y) * meshSettings.meshWorldSize;
 						float height = heightMap [x, y];
+						float sea = seaMask != null ? seaMask [x, y] : 0f;
 
 						if (isEdgeConnectionVertex) {
 							bool isVertical = x == 2 || x == numVertsPerLine - 3;
@@ -54,13 +66,21 @@ namespace Boreal.TerrainGeneration
 							int dstToMainVertexB = skipIncrement - dstToMainVertexA;
 							float dstPercentFromAToB = dstToMainVertexA / (float)skipIncrement;
 
-							float heightMainVertexA = heightMap [(isVertical) ? x : x - dstToMainVertexA, (isVertical) ? y - dstToMainVertexA : y];
-							float heightMainVertexB = heightMap [(isVertical) ? x : x + dstToMainVertexB, (isVertical) ? y + dstToMainVertexB : y];
+							int ax = (isVertical) ? x : x - dstToMainVertexA;
+							int ay = (isVertical) ? y - dstToMainVertexA : y;
+							int bx = (isVertical) ? x : x + dstToMainVertexB;
+							int by = (isVertical) ? y + dstToMainVertexB : y;
+
+							float heightMainVertexA = heightMap [ax, ay];
+							float heightMainVertexB = heightMap [bx, by];
 
 							height = heightMainVertexA * (1 - dstPercentFromAToB) + heightMainVertexB * dstPercentFromAToB;
+							if (seaMask != null) {
+								sea = seaMask [ax, ay] * (1 - dstPercentFromAToB) + seaMask [bx, by] * dstPercentFromAToB;
+							}
 						}
 
-						meshData.AddVertex (new Vector3(vertexPosition2D.x, height, vertexPosition2D.y), percent, vertexIndex);
+						meshData.AddVertex (new Vector3(vertexPosition2D.x, height, vertexPosition2D.y), percent, vertexIndex, sea);
 
 						bool createTriangle = x < numVertsPerLine - 1 && y < numVertsPerLine - 1 && (!isEdgeConnectionVertex || (x != 2 && y != 2));
 
@@ -89,6 +109,7 @@ namespace Boreal.TerrainGeneration
 		Vector3[] vertices;
 		int[] triangles;
 		Vector2[] uvs;
+		Vector2[] uv2s;
 		Vector3[] bakedNormals;
 
 		Vector3[] outOfMeshVertices;
@@ -99,7 +120,7 @@ namespace Boreal.TerrainGeneration
 
 		bool useFlatShading;
 
-		public MeshData(int numVertsPerLine, int skipIncrement, bool useFlatShading) {
+		public MeshData(int numVertsPerLine, int skipIncrement, bool useFlatShading, bool includeSeaMask = false) {
 			this.useFlatShading = useFlatShading;
 
 			int numMeshEdgeVertices = (numVertsPerLine - 2) * 4 - 4;
@@ -109,6 +130,9 @@ namespace Boreal.TerrainGeneration
 
 			vertices = new Vector3[numMeshEdgeVertices + numEdgeConnectionVertices + numMainVertices];
 			uvs = new Vector2[vertices.Length];
+			if (includeSeaMask) {
+				uv2s = new Vector2[vertices.Length];
+			}
 
 			int numMeshEdgeTriangles = 8 * (numVertsPerLine - 4);
 			int numMainTriangles = (numMainVerticesPerLine - 1) * (numMainVerticesPerLine - 1) * 2;
@@ -118,12 +142,15 @@ namespace Boreal.TerrainGeneration
 			outOfMeshTriangles = new int[24 * (numVertsPerLine-2)];
 		}
 
-		public void AddVertex(Vector3 vertexPosition, Vector2 uv, int vertexIndex) {
+		public void AddVertex(Vector3 vertexPosition, Vector2 uv, int vertexIndex, float sea = 0f) {
 			if (vertexIndex < 0) {
 				outOfMeshVertices [-vertexIndex - 1] = vertexPosition;
 			} else {
 				vertices [vertexIndex] = vertexPosition;
 				uvs [vertexIndex] = uv;
+				if (uv2s != null) {
+					uv2s [vertexIndex] = new Vector2 (sea, 0f);
+				}
 			}
 		}
 
@@ -210,15 +237,20 @@ namespace Boreal.TerrainGeneration
 		void FlatShading() {
 			Vector3[] flatShadedVertices = new Vector3[triangles.Length];
 			Vector2[] flatShadedUvs = new Vector2[triangles.Length];
+			Vector2[] flatShadedUv2s = uv2s != null ? new Vector2[triangles.Length] : null;
 
 			for (int i = 0; i < triangles.Length; i++) {
 				flatShadedVertices [i] = vertices [triangles [i]];
 				flatShadedUvs [i] = uvs [triangles [i]];
+				if (flatShadedUv2s != null) {
+					flatShadedUv2s [i] = uv2s [triangles [i]];
+				}
 				triangles [i] = i;
 			}
 
 			vertices = flatShadedVertices;
 			uvs = flatShadedUvs;
+			uv2s = flatShadedUv2s;
 		}
 
 		public Mesh CreateMesh() {
@@ -226,6 +258,9 @@ namespace Boreal.TerrainGeneration
 			mesh.vertices = vertices;
 			mesh.triangles = triangles;
 			mesh.uv = uvs;
+			if (uv2s != null) {
+				mesh.uv2 = uv2s;
+			}
 			if (useFlatShading) {
 				mesh.RecalculateNormals ();
 			} else {

@@ -55,9 +55,9 @@ namespace Boreal.Animals
             public bool geometryReady;
             public bool hasGround;
             public bool navigable;
-            // One mesh per NavMesh area the tile has: land, shallow and deep water, dead zone, and shallow and deep
-            // fresh water.
-            public readonly List<Mesh> meshes = new List<Mesh>(6);
+            // One mesh per NavMesh area the tile has: land, low shore, tidal flat, shallow and deep water, dead zone,
+            // and shallow and deep fresh water.
+            public readonly List<Mesh> meshes = new List<Mesh>(8);
         }
 
         private sealed class TileGeometry
@@ -66,13 +66,16 @@ namespace Boreal.Animals
             public Vector2Int coordinate;
             public Vector3[] vertices;
             public int[] landTriangles;
+            public int[] lowShoreTriangles;
+            public int[] tidalFlatTriangles;
             public int[] shallowWaterTriangles;
             public int[] deepWaterTriangles;
             public int[] deadZoneTriangles;
             public int[] freshShallowWaterTriangles;
             public int[] freshDeepWaterTriangles;
 
-            public bool IsEmpty => landTriangles.Length == 0 && shallowWaterTriangles.Length == 0 &&
+            public bool IsEmpty => landTriangles.Length == 0 && lowShoreTriangles.Length == 0 &&
+                                   tidalFlatTriangles.Length == 0 && shallowWaterTriangles.Length == 0 &&
                                    deepWaterTriangles.Length == 0 && deadZoneTriangles.Length == 0 &&
                                    freshShallowWaterTriangles.Length == 0 && freshDeepWaterTriangles.Length == 0;
         }
@@ -298,6 +301,8 @@ namespace Boreal.Animals
 
             tile.hasGround = true;
             AddSource(tile, geometry, geometry.landTriangles, 0, "Land");
+            AddSource(tile, geometry, geometry.lowShoreTriangles, WaterAccess.LowShoreArea, "Low Shore");
+            AddSource(tile, geometry, geometry.tidalFlatTriangles, WaterAccess.TidalFlatArea, "Tidal Flat");
             AddSource(tile, geometry, geometry.shallowWaterTriangles, WaterAccess.ShallowWaterArea, "Shallow Water");
             AddSource(tile, geometry, geometry.deepWaterTriangles, WaterAccess.DeepWaterArea, "Deep Water");
             AddSource(tile, geometry, geometry.deadZoneTriangles, WaterAccess.DeadZoneArea, "Dead Zone");
@@ -455,6 +460,8 @@ namespace Boreal.Animals
                 coordinate = coordinate,
                 vertices = vertices,
                 landTriangles = surfaces[(int)WaterAccess.Surface.Land].ToArray(),
+                lowShoreTriangles = surfaces[(int)WaterAccess.Surface.LowShore].ToArray(),
+                tidalFlatTriangles = surfaces[(int)WaterAccess.Surface.TidalFlat].ToArray(),
                 shallowWaterTriangles = surfaces[(int)WaterAccess.Surface.ShallowWater].ToArray(),
                 deepWaterTriangles = surfaces[(int)WaterAccess.Surface.DeepWater].ToArray(),
                 deadZoneTriangles = surfaces[(int)WaterAccess.Surface.DeadZone].ToArray(),
@@ -463,8 +470,8 @@ namespace Boreal.Animals
             };
         }
 
-        // A grid point is water (on the water surface, with the depth below it and whether it is in a dead zone),
-        // walkable land, or unusable.
+        // A grid point is water (on the seabed when it is a tidal flat, otherwise on the flat water surface), walkable
+        // land (LowShore on the sea coast within high-tide reach, Land higher up or by lakes/rivers), or unusable.
         static WaterAccess.Corner SampleCorner(TerrainEnvironmentSampler sampler, Vector2 position, float extent,
             float maximumSlope, bool excludeShore, bool withWater, float waterLevel, SeaBiomeClassifier seaBiomes,
             out Vector3 vertex)
@@ -478,9 +485,16 @@ namespace Boreal.Animals
 
             if (withWater && sample.isWater)
             {
+                bool fresh = WaterAccess.IsFresh(sample);
+                float depth = waterLevel - sample.position.y;
+                if (!fresh && depth <= DayCycle.SpringTide && sample.slopeDegrees <= Mathf.Clamp(maximumSlope, 0f, 60f))
+                {
+                    vertex = sample.position;
+                    return WaterAccess.Corner.TidalFlat(depth);
+                }
+
                 vertex = new Vector3(position.x, waterLevel, position.y);
-                return WaterAccess.Corner.Water(waterLevel - sample.position.y, seaBiomes.IsDeadZone(sample),
-                                                WaterAccess.IsFresh(sample));
+                return WaterAccess.Corner.Water(depth, seaBiomes.IsDeadZone(sample), fresh);
             }
 
             if (!AnimalTerrainWorld.IsWalkable(sample, maximumSlope, excludeShore))
@@ -489,6 +503,11 @@ namespace Boreal.Animals
             }
 
             vertex = sample.position;
+            if (withWater && sample.position.y <= waterLevel + DayCycle.SpringTide &&
+                FreshWater.IsSeaShore(sampler, sample, waterLevel))
+            {
+                return WaterAccess.Corner.LowShore;
+            }
             return WaterAccess.Corner.Land;
         }
 

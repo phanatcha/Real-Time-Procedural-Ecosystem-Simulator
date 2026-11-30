@@ -70,10 +70,12 @@ namespace Boreal.Animals
         private bool inWater;
         private bool inDeadZone;
         private bool onIce;
-        // Whether the area mask and costs were last set for frozen rivers and lakes, and whether this animal, unable
-        // to swim, was left on deep fresh water as the ice thawed and may still cross it to reach the shore.
-        private bool waterAccessFrozen;
+        private bool onSeaSurface;
+        // Last WaterAccess.StateVersion applied to this agent's area mask and costs, and whether an animal unable to
+        // swim was caught out on thawing ice or in rising tide/tsunami water and may still retreat ashore.
+        private int waterAccessStateVersion = -1;
         private bool strandedOnThawingIce;
+        private bool strandedInRisingSea;
         private float snowSpeedMultiplier = 1f;
         private float snowSampleTimer;
         // The agent's offset standing on land and floating with the body half under water, and how far between
@@ -253,33 +255,85 @@ namespace Boreal.Animals
             return false;
         }
 
-        // The animal is in water when its NavMesh position is down on the flat water surface, unless that is a frozen
-        // river or lake, where it walks on the ice. Water changes its speed (RefreshMovementSpeed) and energy use
-        // (CurrentEnergyDrainPerSecond), and the body settles half under. Only swimmers reach dead zones, which are
-        // deep, so only they look for one under them.
+        // The animal is in water on open sea or fresh water (unless frozen), on the tidal flat unless low tide has
+        // exposed it, on the low shore while high tide floods it, and on any coastal ground covered by a tsunami.
+        // Water changes speed (RefreshMovementSpeed) and energy use (CurrentEnergyDrainPerSecond), and the body floats.
         void UpdateWater(float deltaTime)
         {
-            if (waterAccessFrozen != WaterAccess.FreshWaterFrozen || strandedOnThawingIce) RefreshFreshWaterAccess();
+            if (waterAccessStateVersion != WaterAccess.StateVersion || strandedOnThawingIce || strandedInRisingSea)
+            {
+                RefreshDynamicWaterAccess();
+            }
 
-            bool onWaterSurface = agent != null && agent.isOnNavMesh && WaterAccess.IsInWater(agent.nextPosition.y);
-            AnimalTerrainWorld iceWorld = AnimalTerrainWorld.Active;
-            onIce = onWaterSurface && WaterAccess.FreshWaterFrozen && iceWorld != null &&
-                    iceWorld.TryGetCachedSample(transform.position, out EnvironmentSample underfoot) &&
-                    WaterAccess.IsFresh(underfoot);
-            inWater = onWaterSurface && !onIce;
-            inDeadZone = inWater && CanSwimDeepWater &&
-                         NavMesh.SamplePosition(agent.nextPosition, out _, DeadZoneProbeRadius,
-                                                1 << WaterAccess.DeadZoneArea);
+            onIce = false;
+            inWater = false;
+            inDeadZone = false;
+            onSeaSurface = false;
+            if (agent != null && agent.isOnNavMesh && WaterAccess.HasWater)
+            {
+                AnimalTerrainWorld world = AnimalTerrainWorld.Active;
+                bool hasArea = NavMesh.SamplePosition(agent.nextPosition, out NavMeshHit areaHit, DeadZoneProbeRadius,
+                                                      agent.areaMask);
+                int hitMask = hasArea ? areaHit.mask : 0;
+                const int PermanentSeaMask = (1 << WaterAccess.ShallowWaterArea) | (1 << WaterAccess.DeepWaterArea) |
+                                             (1 << WaterAccess.DeadZoneArea);
+                if ((hitMask & PermanentSeaMask) != 0)
+                {
+                    inWater = true;
+                    onSeaSurface = true;
+                    inDeadZone = CanSwimDeepWater && (hitMask & (1 << WaterAccess.DeadZoneArea)) != 0;
+                }
+                else if ((hitMask & WaterAccess.FreshWaterAreas) != 0)
+                {
+                    onIce = WaterAccess.FreshWaterFrozen;
+                    inWater = !onIce;
+                }
+                else if ((hitMask & (1 << WaterAccess.TidalFlatArea)) != 0)
+                {
+                    inWater = !WaterAccess.TidalFlatExposed ||
+                              WaterAccess.CurrentSeaHeight > agent.nextPosition.y + 0.08f;
+                }
+                else if ((hitMask & (1 << WaterAccess.LowShoreArea)) != 0)
+                {
+                    inWater = WaterAccess.LowShoreFlooded ||
+                              WaterAccess.CurrentSeaHeight > agent.nextPosition.y + 0.08f;
+                }
+                else
+                {
+                    bool onMeanWater = WaterAccess.IsInWater(agent.nextPosition.y);
+                    EnvironmentSample underfoot = default;
+                    bool hasSample = world != null && world.TryGetCachedSample(transform.position, out underfoot);
+                    bool freshUnderfoot = hasSample && WaterAccess.IsFresh(underfoot);
+                    onIce = onMeanWater && WaterAccess.FreshWaterFrozen && freshUnderfoot;
+                    bool surgeFlooded = WorldDay.SurgeOffset > DayCycle.SpringTide && !freshUnderfoot &&
+                                        WaterAccess.CurrentSeaHeight > agent.nextPosition.y + 0.1f;
+                    inWater = (onMeanWater && !onIce && (!hasSample || underfoot.isWater)) || surgeFlooded;
+                }
+            }
+
+            // A non-swimmer caught resting when the tide or a tsunami floods under it wakes up so it walks to dry land.
+            if (inWater && !CanSwimDeepWater && currentState == State.Resting)
+            {
+                currentState = State.Idling;
+                timer = actionTimer;
+                decisionTimer = 0f;
+            }
 
             float target = inWater ? 1f : 0f;
-            // The legs measure their height in the first frames, so the body only moves once they have.
-            if (floatAmount == target || agent == null || (bodyView != null && !bodyView.HasMeasuredLift))
+            if (agent == null || (bodyView != null && !bodyView.HasMeasuredLift))
+            {
+                return;
+            }
+
+            float tideLift = onSeaSurface ? WaterAccess.TideOffset : 0f;
+            float desiredFloatingOffset = floatingBaseOffset + tideLift;
+            if (floatAmount == target && Mathf.Approximately(agent.baseOffset, Mathf.Lerp(standingBaseOffset, desiredFloatingOffset, floatAmount)))
             {
                 return;
             }
 
             floatAmount = Mathf.MoveTowards(floatAmount, target, deltaTime / FloatTransitionSeconds);
-            agent.baseOffset = Mathf.Lerp(standingBaseOffset, floatingBaseOffset, floatAmount);
+            agent.baseOffset = Mathf.Lerp(standingBaseOffset, desiredFloatingOffset, floatAmount);
         }
 
         // Snow on land slows the animal by the terrain's seasonal movement cost (SeasonalGround), down to 57% of its
@@ -312,7 +366,9 @@ namespace Boreal.Animals
             agent.SetAreaCost(WaterAccess.DeepWaterArea, waterCost);
             agent.SetAreaCost(WaterAccess.DeadZoneArea, waterCost * SeaBiomeMap.CurrentRules.deadZoneEnergyCost);
             strandedOnThawingIce = false;
-            RefreshFreshWaterAccess();
+            strandedInRisingSea = false;
+            waterAccessStateVersion = -1;
+            RefreshDynamicWaterAccess();
 
             // Floating puts the middle of the body at the waterline; legs and the lower half are under water.
             standingBaseOffset = agent.baseOffset;
@@ -323,10 +379,10 @@ namespace Boreal.Animals
             floatAmount = 0f;
         }
 
-        // Rivers and lakes are water, priced as the sea is, until they freeze: then everyone may cross them, and the ice
-        // costs no more than land. When they thaw, an animal that can't swim and is still out on deep water keeps
-        // the right to cross it, at the water's cost, until it is back in the shallows or on land.
-        void RefreshFreshWaterAccess()
+        // Flips NavMesh access and route costs without rebuilding the NavMesh: frozen rivers and lakes walk like land
+        // (item 21), the tidal flat walks like land at low tide and wades otherwise, the low shore wades at high tide,
+        // and non-swimmers caught out on thawing ice or in rising surge water keep temporary access to retreat ashore.
+        void RefreshDynamicWaterAccess()
         {
             if (agent == null) return;
 
@@ -335,12 +391,20 @@ namespace Boreal.Animals
             strandedOnThawingIce = !frozen && !CanSwimDeepWater && agent.isOnNavMesh &&
                                    NavMesh.SamplePosition(agent.nextPosition, out _, 1f, 1 << WaterAccess.FreshDeepWaterArea);
             if (strandedOnThawingIce) mask |= 1 << WaterAccess.FreshDeepWaterArea;
+
+            int closedSurge = WaterAccess.ClosedSurgeAreas;
+            strandedInRisingSea = closedSurge != 0 && !CanSwimDeepWater && agent.isOnNavMesh &&
+                                  NavMesh.SamplePosition(agent.nextPosition, out _, 1f, closedSurge);
+            if (strandedInRisingSea) mask |= closedSurge;
             agent.areaMask = mask;
 
-            float waterCost = frozen ? 1f : waterMovement.PathCost(swimmingAbility, bodyEffects.speedMultiplier);
-            agent.SetAreaCost(WaterAccess.FreshShallowWaterArea, waterCost);
-            agent.SetAreaCost(WaterAccess.FreshDeepWaterArea, waterCost);
-            waterAccessFrozen = frozen;
+            float waterCost = waterMovement.PathCost(swimmingAbility, bodyEffects.speedMultiplier);
+            float freshCost = frozen ? 1f : waterCost;
+            agent.SetAreaCost(WaterAccess.FreshShallowWaterArea, freshCost);
+            agent.SetAreaCost(WaterAccess.FreshDeepWaterArea, freshCost);
+            agent.SetAreaCost(WaterAccess.TidalFlatArea, WaterAccess.TidalFlatExposed ? 1f : waterCost);
+            agent.SetAreaCost(WaterAccess.LowShoreArea, WaterAccess.LowShoreFlooded ? waterCost : 1f);
+            waterAccessStateVersion = WaterAccess.StateVersion;
         }
     }
 }

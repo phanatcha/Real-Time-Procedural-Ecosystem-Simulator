@@ -171,5 +171,79 @@ namespace Boreal.TerrainGeneration.Tests
         {
             Assert.AreEqual(0.5f, DayCycle.Evaluate(0.5f, Latitude, float.NaN, Month, 0f).dayLength, 1e-4f);
         }
+
+        // Item 77: one tide a day, +/-0.5 m at full and new moon, +/-0.2 m at the quarters, smooth across midnight.
+        [Test]
+        public void SpringAndNeapTidesFollowTheMoonAndCrossMidnightWithoutAJump()
+        {
+            Assert.AreEqual(0f, DayCycle.Neutral.tide, 1e-5f);
+            Assert.AreEqual(0.5f, DayCycle.TideAmplitude(0f), 1e-5f, "new moon");
+            Assert.AreEqual(0.2f, DayCycle.TideAmplitude(0.25f), 1e-5f, "first quarter");
+            Assert.AreEqual(0.5f, DayCycle.TideAmplitude(0.5f), 1e-5f, "full moon");
+            Assert.AreEqual(0.2f, DayCycle.TideAmplitude(0.75f), 1e-5f, "last quarter");
+
+            Assert.AreEqual(0.5f, DayCycle.Tide(0f, 0.5f), 1e-5f);
+            Assert.AreEqual(-0.5f, DayCycle.Tide(0.5f, 0.5f), 1e-5f);
+            Assert.AreEqual(0.2f, DayCycle.Tide(0f, 0.25f), 1e-5f);
+            Assert.AreEqual(-0.2f, DayCycle.Tide(0.5f, 0.25f), 1e-5f);
+
+            float sum = 0f;
+            float previous = float.NaN;
+            float largestStep = 0f;
+            const int Steps = 800;
+            for (int i = 0; i <= Steps; i++)
+            {
+                float days = i * (Month / Steps);
+                float tide = DayCycle.Evaluate(days, Latitude, 0f, Month, 0f).tide;
+                if (i < Steps) sum += tide;
+                if (!float.IsNaN(previous)) largestStep = Mathf.Max(largestStep, Mathf.Abs(tide - previous));
+                previous = tide;
+            }
+
+            Assert.AreEqual(0f, sum / Steps, 1e-3f, "tide averages to mean sea level");
+            Assert.Less(largestStep, 0.02f, "no jump across midnight or moon wrap");
+        }
+
+        // Item 77: tides and tsunamis move the sea and its low coast, while inland lakes, lake banks and rivers stay still.
+        [Test]
+        public void SeaMaskMovesTheSeaAndCoastWhileLeavingRiversAndLakesStill()
+        {
+            const int Size = 25;
+            const float Water = 10f;
+            float[,] heights = new float[Size, Size];
+            float[,] rivers = new float[Size, Size];
+            float[,] lakes = new float[Size, Size];
+
+            for (int y = 0; y < Size; y++)
+            {
+                for (int x = 0; x < Size; x++)
+                {
+                    // Left: salt sea (x <= 4), low beach (5..8), high coastal ridge (9..12, 22 m high),
+                    // Right: inland lake bank (14..17, 10.3 m) and inland lake (18..24, 8 m, lakeStrength 0.5).
+                    heights[x, y] = x <= 4 ? 8f
+                        : x <= 8 ? 10.3f
+                        : x <= 12 ? 22f
+                        : x <= 17 ? 10.3f
+                        : 8f;
+                    if (x >= 18) lakes[x, y] = 0.5f;
+                }
+            }
+            // Carve an inland river at y == 12 on the right of the ridge.
+            for (int x = 13; x < Size; x++)
+            {
+                heights[x, 12] = 9f;
+                rivers[x, 12] = 0.8f;
+            }
+
+            HeightMap map = new HeightMap(heights, 8f, 22f, rivers, lakes);
+            float[,] mask = FreshWater.SeaMask(map, Water, 4f, null, Vector2.zero, 96f, out bool hasWater);
+
+            Assert.IsTrue(hasWater);
+            Assert.AreEqual(1f, mask[2, 5], 1e-4f, "open sea moves with the tide");
+            Assert.Greater(mask[6, 5], 0.9f, "coastal beach floods and wets with the sea");
+            Assert.AreEqual(0f, mask[15, 5], 1e-4f, "lake bank behind ridge stays dry of sea tides");
+            Assert.AreEqual(0f, mask[20, 5], 1e-4f, "inland lake stays still");
+            Assert.AreEqual(0f, mask[15, 12], 1e-4f, "inland river stays still");
+        }
     }
 }

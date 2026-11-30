@@ -39,6 +39,7 @@ namespace Boreal.TerrainGeneration
         readonly Material material;
         readonly OceanFFT ocean;
         readonly MeshSettings meshSettings;
+        readonly TerrainEnvironmentSampler environmentSampler;
         readonly Vector3[] tileVertices;
         readonly int[] tileTriangles;
         readonly float tileSpacing;
@@ -53,10 +54,12 @@ namespace Boreal.TerrainGeneration
 
         public float Height { get; }
 
-        public WaterSurface(Material material, float height, MeshSettings meshSettings)
+        public WaterSurface(Material material, float height, MeshSettings meshSettings,
+            TerrainEnvironmentSampler environmentSampler = null)
         {
             this.material = material;
             this.meshSettings = meshSettings;
+            this.environmentSampler = environmentSampler;
             Height = height;
             tileLayer = Mathf.Max(0, LayerMask.NameToLayer("Water"));
             tileSpacing = BuildTileGrid(meshSettings.meshWorldSize, GetFloat("_MeshSpacing", 2f),
@@ -88,7 +91,15 @@ namespace Boreal.TerrainGeneration
             }
 
             Transform chunkTransform = chunkObject.transform;
-            if (chunkTransform.position.y + terrainMesh.bounds.min.y >= Height || chunkTransform.Find(TileName) != null)
+            if (chunkTransform.position.y + terrainMesh.bounds.min.y >= Height + FreshWater.MaxSeaRise ||
+                chunkTransform.Find(TileName) != null)
+            {
+                return;
+            }
+
+            Vector2 chunkCentre = new Vector2(chunkTransform.position.x, chunkTransform.position.z);
+            Mesh tileMesh = BuildTileMesh(chunk.HeightMap, chunkCentre);
+            if (tileMesh == null)
             {
                 return;
             }
@@ -96,8 +107,7 @@ namespace Boreal.TerrainGeneration
             GameObject tile = new GameObject(TileName) { layer = tileLayer };
             tile.transform.SetParent(chunkTransform, false);
             tile.transform.localPosition = new Vector3(0f, Height - chunkTransform.position.y, 0f);
-            tile.AddComponent<MeshFilter>().sharedMesh = BuildTileMesh(chunk.HeightMap,
-                new Vector2(chunkTransform.position.x, chunkTransform.position.z));
+            tile.AddComponent<MeshFilter>().sharedMesh = tileMesh;
 
             MeshRenderer tileRenderer = tile.AddComponent<MeshRenderer>();
             tileRenderer.sharedMaterial = material;
@@ -216,9 +226,9 @@ namespace Boreal.TerrainGeneration
                 Shader.SetGlobalVector(DetailId, Vector4.zero);
             }
 
-            // Waves move points up and down, and sideways, by at most the sum of their amplitudes.
+            // Waves and tides/tsunamis move points up and down, and waves sideways, by at most their combined reach.
             float size = meshSettings.meshWorldSize + (tileSpacing + reach) * 2f;
-            tileBounds = new Bounds(Vector3.zero, new Vector3(size, reach * 2f + 2f, size));
+            tileBounds = new Bounds(Vector3.zero, new Vector3(size, (reach + FreshWater.MaxSeaRise) * 2f + 2f, size));
             foreach (Mesh tileMesh in tileMeshes)
             {
                 tileMesh.bounds = tileBounds;
@@ -248,23 +258,43 @@ namespace Boreal.TerrainGeneration
             return material != null && material.HasProperty(property) ? material.GetColor(property) : fallback;
         }
 
-        // The chunk's tile: the shared grid, with each point's wave strength (red) and fresh water (green) in its vertex
-        // colour, read from the chunk's own height map.
+        // The chunk's tile: the shared grid, with each point's wave strength (red), fresh water (green) and sea-tide
+        // share (blue) in its vertex colour, read from the chunk's own height map. Returns null for inland chunks above
+        // mean water that have neither fresh water nor sea coast.
         Mesh BuildTileMesh(HeightMap heightMap, Vector2 chunkCentre)
         {
+            float[,] seaMask = FreshWater.SeaMask(heightMap, Height, meshSettings.meshScale, environmentSampler,
+                chunkCentre, meshSettings.meshWorldSize, out bool hasWaterOrSeaCoast);
+            if (!hasWaterOrSeaCoast)
+            {
+                return null;
+            }
+
             // Samples stay a hair inside the chunk, where its height map is defined; both tiles of a shared edge then read
             // the same ground.
             float half = meshSettings.meshWorldSize * 0.5f - 0.01f;
+            int maskWidth = seaMask != null ? seaMask.GetLength(0) : 0;
+            int maskHeight = seaMask != null ? seaMask.GetLength(1) : 0;
             Color[] colours = new Color[tileVertices.Length];
             for (int i = 0; i < tileVertices.Length; i++)
             {
-                Vector2 position = chunkCentre + new Vector2(Mathf.Clamp(tileVertices[i].x, -half, half),
-                                                             Mathf.Clamp(tileVertices[i].z, -half, half));
+                Vector2 local = new Vector2(Mathf.Clamp(tileVertices[i].x, -half, half),
+                                            Mathf.Clamp(tileVertices[i].z, -half, half));
+                Vector2 position = chunkCentre + local;
                 bool sampled = TerrainSurfaceSampler.TrySample(position, heightMap, chunkCentre,
                     meshSettings.numVertsPerLine, meshSettings.meshScale, out TerrainSurfaceSample ground);
                 float strength = sampled ? WaveStrength(ground, Height) : 1f;
                 float fresh = sampled ? FreshWater.Amount(ground.riverStrength, ground.lakeStrength) : 0f;
-                colours[i] = new Color(strength, fresh, 0f, 1f);
+                float sea = 1f - fresh;
+                if (seaMask != null && maskWidth > 2 && maskHeight > 2)
+                {
+                    float u = Mathf.Clamp01(local.x / meshSettings.meshWorldSize + 0.5f);
+                    float v = Mathf.Clamp01(0.5f - local.y / meshSettings.meshWorldSize);
+                    int mx = Mathf.Clamp(Mathf.RoundToInt(1f + u * (maskWidth - 3)), 0, maskWidth - 1);
+                    int my = Mathf.Clamp(Mathf.RoundToInt(1f + v * (maskHeight - 3)), 0, maskHeight - 1);
+                    sea = seaMask[mx, my];
+                }
+                colours[i] = new Color(strength, fresh, sea, 1f);
             }
 
             Mesh mesh = new Mesh

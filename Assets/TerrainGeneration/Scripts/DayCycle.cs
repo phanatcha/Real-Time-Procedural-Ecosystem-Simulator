@@ -32,6 +32,9 @@ namespace Boreal.TerrainGeneration
         [Tooltip("What an animal has to see by, 0 to 1: 1 in daylight, about 0.3 at sunrise, 0.08 under a full moon " +
                  "and 0.01 on a moonless night.")]
         [Range(0f, 1f)] public float light;
+        [Tooltip("Sea level above or below its mean, in metres (item 77): +/-0.5 m at full and new moon, +/-0.2 m at " +
+                 "the quarters, 0 without tides.")]
+        public float tide;
 
         public bool IsNight => daylight < 0.5f;
     }
@@ -49,6 +52,9 @@ namespace Boreal.TerrainGeneration
         // Light for seeing on a moonless night (starlight) and under a full moon high in the sky.
         public const float StarLight = 0.01f;
         public const float FullMoonLight = 0.08f;
+        // Half-range of the astronomical tide in metres (item 77): spring tides at new and full moon, neap at the quarters.
+        public const float SpringTide = 0.5f;
+        public const float NeapTide = 0.2f;
 
         // Midday at the equinox: what a world without day and night always has.
         public static DayState Neutral => new DayState
@@ -96,9 +102,18 @@ namespace Boreal.TerrainGeneration
                 moonElevation = moonElevation,
                 moonDirection = moon,
                 moonlight = moonlight,
-                light = daylight + (1f - daylight) * night
+                light = daylight + (1f - daylight) * night,
+                tide = Tide(timeOfDay, moonPhase)
             };
         }
+
+        // Half-range of today's tide in metres: 0.5 m at new and full moon (0 and 0.5), 0.2 m at first and last quarter.
+        public static float TideAmplitude(float moonPhase) =>
+            0.5f * (SpringTide + NeapTide) + 0.5f * (SpringTide - NeapTide) * Mathf.Cos(moonPhase * Mathf.PI * 4f);
+
+        // One tide a day (item 77), smooth across midnight and every moon phase, averaging to zero over the day.
+        public static float Tide(float timeOfDay, float moonPhase) =>
+            TideAmplitude(moonPhase) * Mathf.Cos(timeOfDay * Mathf.PI * 2f);
 
         // The sun's declination in degrees: 0 at the equinoxes, the axial tilt at midsummer (yearProgress 0.25) and its
         // negative at midwinter.

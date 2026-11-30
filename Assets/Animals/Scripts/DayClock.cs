@@ -21,6 +21,9 @@ namespace Boreal.Animals
 
         [Tooltip("Off, it is always midday, as before day and night. For comparison runs (run_soak.py --daynight 0).")]
         public bool dayAndNight = true;
+        [Tooltip("One tide a day on the sea coast, +/-0.5 m at full and new moon and +/-0.2 m at the quarters (item 77). " +
+                 "Off keeps the sea at mean water unless a tsunami runs (run_soak.py --tides 0).")]
+        public bool tides = true;
         [Tooltip("Simulated seconds in a day. At 40 s a 400 s year has 10 days, two and a half a season, and a night is " +
                  "long enough to forage or rest through.")]
         [Min(1f)] public float dayLength = 40f;
@@ -56,6 +59,9 @@ namespace Boreal.Animals
         {
             Active = null;
             WorldDay.Reset();
+            WaterAccess.SetTide(0f);
+            Shader.SetGlobalFloat(SeaTideId, 0f);
+            Shader.SetGlobalFloat(SeaWetExtraId, 0f);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -110,8 +116,11 @@ namespace Boreal.Animals
             {
                 Active = null;
                 WorldDay.Reset();
+                WaterAccess.SetTide(0f);
                 DayNightLighting.Publish(DayCycle.Neutral, false, latitude);
                 Shader.SetGlobalFloat(EyeshineId, 0f);
+                Shader.SetGlobalFloat(SeaTideId, 0f);
+                Shader.SetGlobalFloat(SeaWetExtraId, 0f);
             }
         }
 
@@ -129,27 +138,49 @@ namespace Boreal.Animals
         }
 
         static readonly int EyeshineId = Shader.PropertyToID("_BorealEyeshine");
+        static readonly int SeaTideId = Shader.PropertyToID("_BorealSeaTide");
+        static readonly int SeaWetExtraId = Shader.PropertyToID("_BorealSeaWetExtra");
 
         // Days since the world began as the light shows them, easing after the clock's exact time.
         float shownDays = -1f;
+        // Highest recent sea level, drying slowly so the uncovered tidal flat and surge line stay visibly damp.
+        float highWaterMark;
+        int lastWorldRevision = -1;
 
         void Refresh()
         {
             SpeciesManager manager = SpeciesManager.Instance;
+            int worldRevision = manager != null ? manager.WorldRevision : 0;
+            if (worldRevision != lastWorldRevision)
+            {
+                lastWorldRevision = worldRevision;
+                highWaterMark = 0f;
+            }
+
             float elapsed = Mathf.Max(0f, Time.time - (manager != null ? manager.WorldStartTime : 0f));
             float yearProgress = SeasonClock.IsRunning ? SeasonClock.Active.YearProgress : float.NaN;
             float days = startOfDay + elapsed / Mathf.Max(1f, dayLength);
             state = Evaluate(days, yearProgress);
             clockTime = ClockTime(state.timeOfDay);
             moon = MoonName(state.moonPhase);
+            bool tidesRunning = IsRunning && tides;
             WorldDay.Current = Current;
             WorldDay.IsRunning = IsRunning;
+            WorldDay.TidesRunning = tidesRunning;
+
+            float exactSea = WorldDay.SeaOffset;
+            highWaterMark = Mathf.Max(exactSea, Mathf.MoveTowards(highWaterMark, exactSea, Time.deltaTime * 0.04f));
+            WorldDay.WetShoreExtra = Mathf.Max(0f, highWaterMark - exactSea);
+            WaterAccess.SetTide(exactSea);
 
             shownDays = ShownDays(shownDays, days, Time.unscaledDeltaTime, lightCatchUp);
             DayState shown = IsRunning ? Evaluate(shownDays, yearProgress) : DayCycle.Neutral;
             DayNightLighting.Publish(shown, IsRunning, latitude);
             // Night eyes shine in the dark (item 75), and not in the held day view.
             Shader.SetGlobalFloat(EyeshineId, IsRunning && !DayNightLighting.HoldDayView ? 1f - shown.daylight : 0f);
+            float shownSea = (tidesRunning ? shown.tide : 0f) + WorldDay.SurgeOffset;
+            Shader.SetGlobalFloat(SeaTideId, shownSea);
+            Shader.SetGlobalFloat(SeaWetExtraId, Mathf.Max(0f, highWaterMark - shownSea));
         }
 
         DayState Evaluate(float days, float yearProgress) =>
@@ -178,17 +209,35 @@ namespace Boreal.Animals
             return names[Mathf.FloorToInt(Mathf.Repeat(phase, 1f) * 8f + 0.5f) % 8];
         }
 
-        // The panel's line: "Day 3, 07:12, day (19 h of daylight), full moon".
+        // The panel's line: "Day 3, 07:12, day (19 h of daylight), full moon, low tide -0.4 m".
         public static string Describe()
         {
             if (Active == null) return "";
-            if (!IsRunning) return "    <b>Day</b> always midday (day and night off)";
+            if (!IsRunning)
+            {
+                string surgeOnly = Mathf.Abs(WorldDay.SurgeOffset) > 0.05f
+                    ? $", tsunami {WorldDay.SurgeOffset:+0.0;-0.0} m"
+                    : "";
+                return $"    <b>Day</b> always midday (day and night off){surgeOnly}";
+            }
 
             DayState now = Active.state;
             string part = now.daylight >= 0.9f ? "day" : now.daylight <= 0.05f ? "night"
                 : now.timeOfDay < 0.5f ? "dawn" : "dusk";
+            string tideText = "";
+            if (Mathf.Abs(WorldDay.SurgeOffset) > 0.05f)
+            {
+                tideText = $", tsunami {WorldDay.SeaOffset:+0.0;-0.0} m";
+            }
+            else if (Active.tides)
+            {
+                string stage = WaterAccess.LowShoreFlooded ? "high tide"
+                    : WaterAccess.TidalFlatExposed ? "low tide"
+                    : now.timeOfDay < 0.5f ? "ebbing tide" : "rising tide";
+                tideText = $", {stage} ({now.tide:+0.0;-0.0;0.0} m)";
+            }
             return $"    <b>Day</b> {now.day}, {ClockTime(now.timeOfDay)}, {part} ({24f * now.dayLength:0} h of daylight), " +
-                   $"{MoonName(now.moonPhase)}";
+                   $"{MoonName(now.moonPhase)}{tideText}";
         }
     }
 }

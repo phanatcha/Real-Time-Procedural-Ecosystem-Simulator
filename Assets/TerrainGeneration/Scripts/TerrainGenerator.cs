@@ -722,7 +722,8 @@ namespace Boreal.TerrainGeneration
                     new WaterSurface(
                         textureSettings.waterMaterial,
                         WaterLevelHeight,
-                        meshSettings
+                        meshSettings,
+                        WorldEnvironmentSampler
                     );
             }
         }

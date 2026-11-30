@@ -23,9 +23,17 @@ namespace Boreal.Animals
         public static SeaFoodYield None => default;
     }
 
-    // What grows in the sea: one kind of plant per biome (see SeaBiomes), each with its own density, richness and
-    // regrowth time. All of them grow best in cold water, since the sea's surface is at most a few degrees above
-    // freezing. Dead zones grow nothing.
+    // Intertidal food anchored on the tidal flat (item 77), uncovered for land animals at low tide.
+    public enum TidalFood : byte
+    {
+        None,
+        Seaweed,
+        Mussels
+    }
+
+    // What grows in the sea: one kind of plant per biome (see SeaBiomes), plus seaweed and mussels on the tidal flat
+    // (item 77), each with its own density, richness and regrowth time. All of them grow best in cold water, since the
+    // sea's surface is at most a few degrees above freezing. Dead zones grow nothing.
     [System.Serializable]
     public struct SeaFoodRules
     {
@@ -37,6 +45,10 @@ namespace Boreal.Animals
         public SeaFoodYield reef;
         [Tooltip("Plankton in the open sea: sparse and poor, so crossing it takes energy reserves.")]
         public SeaFoodYield plankton;
+        [Tooltip("Bladderwrack seaweed on the tidal flat (item 77): plant food uncovered at low tide.")]
+        public SeaFoodYield seaweed;
+        [Tooltip("Mussel beds on stones of the tidal flat (item 77): stationary meat uncovered at low tide.")]
+        public SeaFoodYield mussels;
 
         [Header("Growth Temperature")]
         [Tooltip("Sea plants stop growing at or below this surface temperature, in degrees Celsius.")]
@@ -55,6 +67,8 @@ namespace Boreal.Animals
             kelp = new SeaFoodYield(0.6f, 1.2f, 1f),
             reef = new SeaFoodYield(0.5f, 2f, 2f),
             plankton = new SeaFoodYield(0.03f, 0.6f, 1f),
+            seaweed = new SeaFoodYield(0.55f, 1f, 0.9f),
+            mussels = new SeaFoodYield(0.45f, 1.3f, 1.4f),
             minimumGrowthTemperature = -10f,
             optimalGrowthTemperatureMin = 0f,
             optimalGrowthTemperatureMax = 10f,
@@ -69,6 +83,21 @@ namespace Boreal.Animals
             SeaBiome.OpenSea => plankton,
             _ => SeaFoodYield.None
         };
+
+        public SeaFoodYield TidalYield(TidalFood kind) => kind switch
+        {
+            TidalFood.Seaweed => seaweed,
+            TidalFood.Mussels => mussels,
+            _ => SeaFoodYield.None
+        };
+
+        // Chooses mussels on rockier tidal flats and scattered erratic boulders, and bladderwrack seaweed elsewhere.
+        public static TidalFood ChooseTidalFood(SeaBiome biome, float patchRoll)
+        {
+            if (biome == SeaBiome.None || biome == SeaBiome.DeadZone) return TidalFood.None;
+            bool rocky = biome == SeaBiome.KelpForest || biome == SeaBiome.ColdWaterReef;
+            return (rocky ? patchRoll < 0.65f : patchRoll < 0.35f) ? TidalFood.Mussels : TidalFood.Seaweed;
+        }
 
         // Fraction of the fastest regrowth at this surface temperature: zero outside the growth range, rising to 1
         // across the optimal range and falling back to zero above it.
@@ -103,6 +132,13 @@ namespace Boreal.Animals
             SeaBiome.KelpForest => "Kelp",
             SeaBiome.ColdWaterReef => "Reef",
             SeaBiome.OpenSea => "Plankton",
+            _ => "Plant"
+        };
+
+        public static string TidalName(TidalFood kind) => kind switch
+        {
+            TidalFood.Seaweed => "Seaweed",
+            TidalFood.Mussels => "Mussels",
             _ => "Plant"
         };
     }

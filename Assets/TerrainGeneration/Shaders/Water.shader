@@ -166,6 +166,8 @@ Shader "Custom/Water"
 
             // Set globally by SeasonalLook: snow on the ground in x, and in w how far rivers and lakes have frozen over.
             float4 _SeasonGround;
+            // Set globally by DayClock (item 77): sea-level offset in metres from tides and tsunamis (rivers and lakes ignore it).
+            float _BorealSeaTide;
 
             struct Attributes
             {
@@ -244,6 +246,7 @@ Shader "Custom/Water"
             {
                 Varyings output;
                 float3 restWS = TransformObjectToWorld(input.positionOS.xyz);
+                restWS.y += input.color.b * _BorealSeaTide;
 
                 // The mesh moves with the waves at least three points long; shorter ones only shade the surface.
                 float weight = input.color.r;

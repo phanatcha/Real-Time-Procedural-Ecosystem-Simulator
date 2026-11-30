@@ -419,7 +419,10 @@ namespace Boreal.TerrainGeneration
                     {
                         lodMesh.RequestMesh(
                             heightMap,
-                            meshSettings
+                            meshSettings,
+                            WaterHeight,
+                            environmentSampler,
+                            position
                         );
                     }
                 }
@@ -493,7 +496,7 @@ namespace Boreal.TerrainGeneration
 
             if (!colliderLODMesh.hasRequestedMesh)
             {
-                colliderLODMesh.RequestMesh(heightMap, meshSettings);
+                colliderLODMesh.RequestMesh(heightMap, meshSettings, WaterHeight, environmentSampler, position);
                 return;
             }
 
@@ -807,6 +810,10 @@ namespace Boreal.TerrainGeneration
         // ENVIRONMENT
         // ---------------------------------------------------------
 
+        float WaterHeight => environmentDefinitions != null && heightMapSettings != null
+            ? Mathf.Lerp(heightMapSettings.minHeight, heightMapSettings.maxHeight, environmentDefinitions.ShorelineThreshold)
+            : float.NegativeInfinity;
+
         public bool TryGetEnvironmentSample(
             Vector2 worldPosition,
             out EnvironmentSample sample)
@@ -883,7 +890,10 @@ namespace Boreal.TerrainGeneration
 
         public void RequestMesh(
             HeightMap heightMap,
-            MeshSettings meshSettings)
+            MeshSettings meshSettings,
+            float waterHeight = float.NegativeInfinity,
+            TerrainEnvironmentSampler sampler = null,
+            Vector2 chunkCentre = default)
         {
             if (hasRequestedMesh)
                 return;
@@ -896,9 +906,12 @@ namespace Boreal.TerrainGeneration
             ThreadedDataRequester.RequestData(
                 () =>
                     MeshGenerator.GenerateTerrainMesh(
-                        heightMap.values,
+                        heightMap,
                         meshSettings,
-                        lod
+                        lod,
+                        waterHeight,
+                        sampler,
+                        chunkCentre
                     ),
 
                 OnMeshDataReceived

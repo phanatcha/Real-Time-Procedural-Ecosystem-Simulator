@@ -75,6 +75,7 @@ namespace Boreal.Soak.Editor
             SessionState.SetString(Key + "Events", Arg("soakEvents", ""));
             SessionState.SetBool(Key + "Thirst", Arg("soakThirst", "1") == "1");
             SessionState.SetBool(Key + "DayNight", Arg("soakDayNight", "1") == "1");
+            SessionState.SetBool(Key + "Tides", Arg("soakTides", "1") == "1");
             SessionState.SetBool(Key + "OwnKind", Arg("soakOwnKind", "1") == "1");
             SessionState.SetFloat(Key + "SexualDrive", float.Parse(Arg("soakSexualDrive", "-1"), CultureInfo.InvariantCulture));
             SessionState.SetFloat(Key + "SexualDriveAt", float.Parse(Arg("soakSexualDriveAt", "0"), CultureInfo.InvariantCulture));
@@ -144,6 +145,11 @@ namespace Boreal.Soak.Editor
             {
                 DayClock.Active.dayAndNight = false;
                 Debug.Log("Soak: day and night switched off for this run");
+            }
+            if (!SessionState.GetBool(Key + "Tides", true) && DayClock.Active != null && DayClock.Active.tides)
+            {
+                DayClock.Active.tides = false;
+                Debug.Log("Soak: tides switched off for this run");
             }
 
             float yearsSinceStart = clock.Year - 1 + clock.YearProgress;

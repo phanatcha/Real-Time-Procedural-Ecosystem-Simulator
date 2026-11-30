@@ -24,6 +24,12 @@ namespace Boreal.Animals.Tests
             Assert.IsTrue(GodTools.TryParse("mutation@400", out GodTools.Intervention mutation));
             Assert.AreEqual(4f, mutation.amount);
             Assert.AreEqual(300f, mutation.duration);
+
+            Assert.IsTrue(GodTools.TryParse("tsunami@1000", out GodTools.Intervention tsunami));
+            Assert.AreEqual(GodTools.Kind.Tsunami, tsunami.kind);
+            Assert.AreEqual(1000f, tsunami.time);
+            Assert.AreEqual(GodTools.DefaultTsunamiDuration, tsunami.duration);
+            Assert.AreEqual(GodTools.DefaultTsunamiHeight, tsunami.amount);
         }
 
         [Test]
@@ -36,6 +42,13 @@ namespace Boreal.Animals.Tests
             Assert.IsTrue(GodTools.TryParse("extinction@100x2", out GodTools.Intervention extinction));
             Assert.AreEqual(1f, extinction.amount, "A share above 1 means everyone.");
             Assert.AreEqual("mass extinction: 100% of the animals at 100 s", extinction.ToString());
+
+            Assert.IsTrue(GodTools.TryParse("tsunami@500:45x9", out GodTools.Intervention tsunami));
+            Assert.AreEqual(45f, tsunami.duration, 1e-6f);
+            Assert.AreEqual(Boreal.TerrainGeneration.FreshWater.MaxSeaRise, tsunami.amount, 1e-6f);
+            Assert.Less(GodTools.TsunamiSurgeAt(0.11f, 3.5f), -0.5f, "draws back before the wave arrives");
+            Assert.AreEqual(3.5f, GodTools.TsunamiSurgeAt(0.44f, 3.5f), 1e-4f, "peaks at the crest height");
+            Assert.AreEqual(0f, GodTools.TsunamiSurgeAt(1f, 3.5f), 1e-5f, "subsides cleanly");
         }
 
         [TestCase("")]

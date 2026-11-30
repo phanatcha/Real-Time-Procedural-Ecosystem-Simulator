@@ -35,8 +35,13 @@ namespace Boreal.Animals
             new Color(0.68f, 0.44f, 0.74f), // violet
         };
         static readonly Color PlanktonColor = new Color(0.72f, 0.92f, 0.82f);
+        static readonly Color SeaweedFrondColor = new Color(0.36f, 0.42f, 0.14f);
+        static readonly Color SeaweedBladderColor = new Color(0.56f, 0.52f, 0.18f);
+        static readonly Color MusselShellColor = new Color(0.14f, 0.17f, 0.28f);
+        static readonly Color MusselRockColor = new Color(0.42f, 0.43f, 0.41f);
 
         static readonly Dictionary<long, Mesh> meshes = new Dictionary<long, Mesh>();
+        static readonly Dictionary<int, Mesh> tidalMeshes = new Dictionary<int, Mesh>();
         static readonly List<CombineInstance> pieces = new List<CombineInstance>();
         static Mesh cubeMesh;
         static Mesh cylinderMesh;
@@ -89,6 +94,100 @@ namespace Boreal.Animals
                             PlanktonColor);
                     break;
             }
+        }
+
+        // Intertidal food sitting directly on the tidal-flat bed (item 77): bladderwrack seaweed fronds with air
+        // bladders, or blue-black mussel clusters clinging to a coastal stone.
+        public static void DressTidal(GameObject food, TidalFood kind, float heightAboveBed)
+        {
+            if (kind == TidalFood.None || !food.TryGetComponent(out MeshRenderer foodRenderer)) return;
+
+            Material material = foodRenderer.sharedMaterial;
+            foodRenderer.enabled = false;
+
+            Vector3 position = food.transform.position;
+            int hash = Hash(position.x, position.z);
+            int variant = hash & (Variants - 1);
+            Quaternion turn = Quaternion.Euler(0f, (hash >> 2 & 1023) * (360f / 1024f), 0f);
+
+            Vector3 foodScale = food.transform.lossyScale;
+            Transform holder = new GameObject("Look").transform;
+            holder.gameObject.layer = food.layer;
+            holder.SetParent(food.transform, false);
+            holder.localScale = new Vector3(1f / foodScale.x, 1f / foodScale.y, 1f / foodScale.z);
+
+            float bed = -heightAboveBed;
+            if (kind == TidalFood.Mussels)
+            {
+                AddPart(holder, "Boulder", SharedTidalMesh(kind, 0, variant), bed, turn, material, MusselRockColor);
+                AddPart(holder, "Shells", SharedTidalMesh(kind, 1, variant), bed, turn, material, MusselShellColor);
+            }
+            else
+            {
+                AddPart(holder, "Fronds", SharedTidalMesh(kind, 0, variant), bed, turn, material, SeaweedFrondColor);
+                AddPart(holder, "Bladders", SharedTidalMesh(kind, 1, variant), bed, turn, material, SeaweedBladderColor);
+            }
+        }
+
+        static Mesh SharedTidalMesh(TidalFood kind, int part, int variant)
+        {
+            int key = ((int)kind * 2 + part) * Variants + variant;
+            if (tidalMeshes.TryGetValue(key, out Mesh mesh) && mesh != null) return mesh;
+
+            System.Random random = new System.Random(key * 6151 + 97);
+            pieces.Clear();
+            if (kind == TidalFood.Mussels)
+            {
+                if (part == 0)
+                {
+                    AddGem(new Vector3(0f, 0.1f, 0f), new Vector3(0.95f, 0.34f, 0.82f));
+                    AddGem(Around(random, 0.35f, 0.08f), new Vector3(0.55f, 0.24f, 0.5f));
+                }
+                else
+                {
+                    int shells = 11 + random.Next(5);
+                    for (int i = 0; i < shells; i++)
+                    {
+                        Vector3 basePoint = Around(random, 0.42f, 0.18f);
+                        Vector3 tip = basePoint + Direction(Range(random, 0f, Mathf.PI * 2f)) * 0.08f +
+                                      Vector3.up * Range(random, 0.16f, 0.26f);
+                        AddUpright(basePoint, tip, Range(random, 0.09f, 0.14f), 0.055f, Range(random, 0f, 180f));
+                    }
+                }
+            }
+            else
+            {
+                if (part == 0)
+                {
+                    int fronds = 7 + random.Next(4);
+                    for (int i = 0; i < fronds; i++)
+                    {
+                        float angle = (i + Range(random, -0.3f, 0.3f)) * Mathf.PI * 2f / fronds;
+                        Vector3 root = Around(random, 0.2f, 0.05f);
+                        Vector3 mid = root + Direction(angle) * Range(random, 0.45f, 0.75f) + Vector3.up * 0.03f;
+                        AddFlat(root, mid, Range(random, 0.14f, 0.22f), 0.03f);
+                        Vector3 forkA = mid + Direction(angle + 0.35f) * Range(random, 0.35f, 0.55f);
+                        Vector3 forkB = mid + Direction(angle - 0.35f) * Range(random, 0.35f, 0.55f);
+                        AddFlat(mid, forkA, 0.11f, 0.025f);
+                        AddFlat(mid, forkB, 0.11f, 0.025f);
+                    }
+                }
+                else
+                {
+                    int bladders = 8 + random.Next(5);
+                    for (int i = 0; i < bladders; i++)
+                    {
+                        AddGem(Around(random, 0.8f, 0.08f), new Vector3(0.11f, 0.08f, 0.11f));
+                    }
+                }
+            }
+
+            mesh = new Mesh { name = $"{SeaFoodRules.TidalName(kind)} {part} {variant}" };
+            mesh.CombineMeshes(pieces.ToArray(), true, true);
+            mesh.RecalculateBounds();
+            pieces.Clear();
+            tidalMeshes[key] = mesh;
+            return mesh;
         }
 
         static void AddPart(Transform holder, string partName, Mesh mesh, float height, Quaternion turn, Material material,
@@ -352,7 +451,8 @@ namespace Boreal.Animals
             GameObject temporary = GameObject.CreatePrimitive(shape);
             temporary.SetActive(false);
             Mesh mesh = temporary.GetComponent<MeshFilter>().sharedMesh;
-            Object.Destroy(temporary);
+            if (Application.isPlaying) Object.Destroy(temporary);
+            else Object.DestroyImmediate(temporary);
             return mesh;
         }
 

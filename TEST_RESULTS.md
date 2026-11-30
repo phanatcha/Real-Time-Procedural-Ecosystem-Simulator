@@ -1,4 +1,37 @@
-# Latest verification — 18 November 2026, with Grubby's crawl and actions fixed (item 33)
+# Latest verification — 28 November 2026, with Grubby neck/head eyes, distinct daughter species colours, and pause menu merge (item 33)
+
+**386 passed, 0 failed, 0 skipped** in Unity 6000.4.1f1 ([NUnit XML](Logs/TestResults/20261128T133746420792Z/results.xml)), after merging `origin/main` (`4785e9e4`, splash screen and pause/quit menu) and aligning `TraitChartsView.OnGUI` with `PauseMenu.CoversScreen`.
+
+- `SpeciesSplitsTests.DaughterSpeciesColorsStayDistinctFromParentAndLivingSpecies`: verifies `SpeciesManager.GenerateDaughterColor(parentColor, livingColors)` shifts daughter hues by at least `0.18` (`65°+`), keeps vibrant saturation and readable brightness, and steers away from all currently living species colours.
+- `AnimalBehaviourPlayModeTests.GrubbysRigCarriesThePartsAndLeavesABodyWhenItDies`: now also verifies that a full-grown `Neck` on Grubby stretches more than twice the body length above its underside, builds 5 submeshes on `socket_head` (`Body`, `Mouth`, `Teeth`, `EyeWhite`, `Pupil`), shuts Grubby's lower jaw via `GrubbyMouth`, and lifts nocturnal `Eyeshine` up onto the neck head's pupils.
+
+# 27 November 2026, with tides, intertidal food, and tsunamis (item 77)
+
+**385 passed, 0 failed, 0 skipped** in Unity 6000.4.1f1 ([NUnit XML](Logs/TestResults/20261127T113836850539Z/results.xml)), with zero new shader errors or warnings.
+
+- `DayCycleTests.SpringAndNeapTidesFollowTheMoonAndCrossMidnightWithoutAJump` and `SeaMaskMovesTheSeaAndCoastWhileLeavingRiversAndLakesStill`: verifies ±0.5 m spring tides at new/full moon and ±0.2 m neap tides at the quarters, smooth daily continuity across midnight, and that `FreshWater.SeaMask` isolates the sea and low sea-coast from inland lakes, lake banks and rivers.
+- `WaterAccessTests.LowShoreAndTidalFlatTrianglesHaveTheirOwnAreas` and `TideFlipsLowShoreAndTidalFlatAccessAndTsunamiClosesThemToWaders`: verifies `LowShore` (area 8) and `TidalFlat` (area 9) triangle classification, dynamic walkability/wading hysteresis without NavMesh rebuilds, and tsunami surge closure to non-swimmers while keeping fresh water open.
+- `SeaFoodTests.TidalFlatsGrowBothSeaweedAndMusselsAndLooksBuildCleanly`: verifies intertidal bladderwrack `Seaweed` (`FoodType.Plant`) and `Mussels` (`FoodType.Meat`) yields, substrate selection, and procedural meshes in `SeaPlantLooks.DressTidal`.
+- `GodToolsTests.ParsesEveryKindWithItsDefaults` and `ParsesDurationAndAmount`: verifies `tsunami@1000` / `tsunami@500:45x9` parsing and `GodTools.TsunamiSurgeAt` drawback-then-crest profile.
+- `TidePlayModeTests` (2 Play Mode tests): `LandAnimalsForageTidalFlatMusselsAndSeaweedAtLowTideWithoutNavMeshRebuild` verifies a non-swimmer is blocked from submerged tidal-flat food during a high surge and walks dry-footed across the exposed tidal flat at low tide to eat seaweed/mussels without rebuilding the NavMesh; `ATsunamiRaisesTheSeaDrownsTrappedCoastalNonSwimmersSparesHighGroundAndSwimmersAndIsRecorded` verifies tsunami drawback and crest, drowning of trapped low-coast non-swimmers, survival of high-ground animals and swimmers, and `tsunami` / `tsunami-end` event logging.
+
+# Earlier on 27 November 2026, with item 30 completed (player-build revision stamping and in-game trait charts)
+
+**378 passed, 0 failed, 0 skipped** in Unity 6000.4.1f1 ([NUnit XML](Logs/TestResults/20261127T095112736988Z/results.xml)).
+
+- `RunRecordingTests.PlayerBuildsFallBackToEmbeddedBuildRevisionWhileExplicitAndEditorTakePrecedence`: verifies explicit > Editor Git > embedded `BuildRevision` resource fallback (`RunRevisionStamp` `IPreprocessBuildWithReport`/`IPostprocessBuildWithReport`) and cleanup.
+- `TraitChartsTests` (3 Edit Mode tests): neutral drift band scaling across proportional and additive genes with limit clamping, bimodal histogram binning + limit shares + harmful-load/perk shares, and baseline-preserving decimation with extinct-species retention.
+- `TraitChartsPlayModeTests.TheViewSamplesInheritedGenesIgnoresSeasonalEffectsAndPaintsEveryTab`: verifies `TraitChartsView` samples inherited genomes unaffected by winter movement slowdown, flags `Torpor` at its minimum, and renders all three tabs (`Headline`, `OtherGenes`, `LoadAndPerks`) to PNG + summary text.
+
+# Earlier on 27 November 2026, threshold 0.045, pursuit stall fix and Grubby rig glow/eyeshine (items 14, 33, 66, 75, 76)
+
+**373 passed, 0 failed, 0 skipped** in Unity 6000.4.1f1 ([NUnit XML](Logs/TestResults/20261127T093226969327Z/results.xml)), with no shader errors or warnings.
+
+- `SpeciesSplitCalibrationTests`: at `DefaultSpeciationThreshold = 0.045` (also applied to `Terrain.unity`), median first split is **59.5 generations** (runs 26 to 84), back inside the 50–60 target band from 65.5–71.
+- `MeatLeaningAnimalsHuntTheirOwnKind` (and `SeekingMate` pursuit): `UpdatePathToMovingTarget` now refreshes the path when `NavMeshAgent` halts at `stoppingDistance` with `hasPath` still true while the moving target slipped outside `CurrentAttackRange` by less than `preyPathTargetMovementThreshold` (5 m), eliminating the 10 s unproductive-hunt stall.
+- `GrubbysRigCarriesThePartsAndLeavesABodyWhenItDies`: now also verifies that animated Grubby mounts `Eyeshine` on `socket_head` (and lifts it onto `EyeStalks` pupils when grown), skins `Glow` to the rig on `skinSubmesh` only (never teeth/mouth/tongue), hides `Glow` when the perk is lost, and disables both on `Grubby Corpse`.
+
+# 18 November 2026, with Grubby's crawl and actions fixed (item 33)
 
 **373 passed, 0 failed, 0 skipped** in Unity 6000.4.1f1 ([NUnit XML](Logs/TestResults/20261118T071413184126Z/results.xml)). New: `AnimalBehaviourPlayModeTests.GrubbysCrawlDoesNotStutterAtHighSpeed` (six Grubbies at 10× for ten real seconds; no crawl may stop within 0.4 s). Run against the code before the fix it failed with 27 of 49 crawls stopping within 0.4 s.
 

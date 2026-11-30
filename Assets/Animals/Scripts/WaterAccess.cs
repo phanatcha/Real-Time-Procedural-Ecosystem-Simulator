@@ -65,12 +65,21 @@ namespace Boreal.Animals
         public const int DeadZoneArea = 5;
         public const int FreshShallowWaterArea = 6;
         public const int FreshDeepWaterArea = 7;
+        // Coastal land flooded at high tide (0 to +0.5 m above mean sea level) and shallow sea bed uncovered at low
+        // tide (-0.5 to 0 m), item 77. Their access and path costs flip with the tide without rebuilding the NavMesh.
+        public const int LowShoreArea = 8;
+        public const int TidalFlatArea = 9;
         public const int FreshWaterAreas = (1 << FreshShallowWaterArea) | (1 << FreshDeepWaterArea);
-        public const int WaterAreas = (1 << ShallowWaterArea) | (1 << DeepWaterArea) | (1 << DeadZoneArea) | FreshWaterAreas;
-        public const int ShallowWaterAreas = (1 << ShallowWaterArea) | (1 << FreshShallowWaterArea);
+        public const int WaterAreas = (1 << ShallowWaterArea) | (1 << DeepWaterArea) | (1 << DeadZoneArea) |
+                                      (1 << TidalFlatArea) | FreshWaterAreas;
+        public const int ShallowWaterAreas = (1 << ShallowWaterArea) | (1 << FreshShallowWaterArea) | (1 << TidalFlatArea);
         public const int AllAreas = -1;
         public const int LandAreas = AllAreas & ~WaterAreas;
         public const int WadingAreas = AllAreas & ~((1 << DeepWaterArea) | (1 << DeadZoneArea) | (1 << FreshDeepWaterArea));
+
+        // Increments whenever ice or the tide flips which NavMesh areas are dry, wadeable or deep, so animals only
+        // update their NavMeshAgent masks and costs when something actually changed.
+        public static int StateVersion { get; private set; }
 
         // How far rivers and lakes have frozen over, 0-1, set by the season clock. They bear an animal's weight once
         // they are covered (1), and stay walkable while they thaw until half the ice has gone, so animals out on the
@@ -82,46 +91,140 @@ namespace Boreal.Animals
         public static void SetIce(float cover)
         {
             IceCover = Mathf.Clamp01(cover);
+            bool wasFrozen = FreshWaterFrozen;
             if (IceCover >= 0.999f) FreshWaterFrozen = true;
             else if (IceCover < ThawedBelowIce) FreshWaterFrozen = false;
+            if (FreshWaterFrozen != wasFrozen) StateVersion++;
         }
 
-        // Land, and frozen rivers and lakes: where an animal that can't swim may choose to wander.
-        public static int WalkableAreas => FreshWaterFrozen ? LandAreas | FreshWaterAreas : LandAreas;
+        // Sea-level offset in metres from the daily tide and any tsunami (item 77). Hysteresis keeps animals from
+        // dithering as the water crosses each band: low tide uncovers the tidal flat, high tide floods the low shore,
+        // and a tsunami deeper than WadingDepth closes flooded coastal bands to non-swimmers.
+        public const float ExposeFlatBelowTide = -0.18f;
+        public const float FloodFlatAboveTide = -0.10f;
+        public const float FloodLowShoreAboveTide = 0.18f;
+        public const float DryLowShoreBelowTide = 0.10f;
+
+        public static float TideOffset { get; private set; }
+        public static bool TidalFlatExposed { get; private set; }
+        public static bool LowShoreFlooded { get; private set; }
+        public static bool TidalFlatDeep { get; private set; }
+        public static bool LowShoreDeep { get; private set; }
+        public static bool SeaShallowsDeep { get; private set; }
+
+        public static void SetTide(float seaOffset)
+        {
+            TideOffset = seaOffset;
+            bool exposed = TidalFlatExposed;
+            if (seaOffset <= ExposeFlatBelowTide) exposed = true;
+            else if (seaOffset > FloodFlatAboveTide) exposed = false;
+
+            bool shoreFlooded = LowShoreFlooded;
+            if (seaOffset >= FloodLowShoreAboveTide) shoreFlooded = true;
+            else if (seaOffset < DryLowShoreBelowTide) shoreFlooded = false;
+
+            float flatDeepThreshold = WadingDepth - DayCycle.SpringTide;
+            bool flatDeep = TidalFlatDeep;
+            if (seaOffset > flatDeepThreshold + 0.05f) flatDeep = true;
+            else if (seaOffset < flatDeepThreshold - 0.05f) flatDeep = false;
+
+            bool shoreDeep = LowShoreDeep;
+            if (seaOffset > WadingDepth + 0.05f) shoreDeep = true;
+            else if (seaOffset < WadingDepth - 0.05f) shoreDeep = false;
+
+            bool shallowsDeep = SeaShallowsDeep;
+            if (seaOffset > 0.55f) shallowsDeep = true;
+            else if (seaOffset < 0.45f) shallowsDeep = false;
+
+            if (exposed != TidalFlatExposed || shoreFlooded != LowShoreFlooded ||
+                flatDeep != TidalFlatDeep || shoreDeep != LowShoreDeep || shallowsDeep != SeaShallowsDeep)
+            {
+                TidalFlatExposed = exposed;
+                LowShoreFlooded = shoreFlooded;
+                TidalFlatDeep = flatDeep;
+                LowShoreDeep = shoreDeep;
+                SeaShallowsDeep = shallowsDeep;
+                StateVersion++;
+            }
+        }
+
+        // Areas closed to non-swimmers right now because a tsunami or high water has made them deeper than wadingDepth.
+        public static int ClosedSurgeAreas =>
+            (TidalFlatDeep ? 1 << TidalFlatArea : 0) |
+            (LowShoreDeep ? 1 << LowShoreArea : 0) |
+            (SeaShallowsDeep ? 1 << ShallowWaterArea : 0);
+
+        // Dry ground (including the exposed tidal flat at low tide, excluding the flooded low shore at high tide), plus
+        // frozen rivers and lakes: where an animal that can't swim may choose to wander or rest.
+        public static int WalkableAreas
+        {
+            get
+            {
+                int areas = LandAreas;
+                if (LowShoreFlooded) areas &= ~(1 << LowShoreArea);
+                if (TidalFlatExposed && !TidalFlatDeep) areas |= 1 << TidalFlatArea;
+                if (FreshWaterFrozen) areas |= FreshWaterAreas;
+                return areas;
+            }
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
             IceCover = 0f;
             FreshWaterFrozen = false;
+            TideOffset = 0f;
+            TidalFlatExposed = false;
+            LowShoreFlooded = false;
+            TidalFlatDeep = false;
+            LowShoreDeep = false;
+            SeaShallowsDeep = false;
+            StateVersion = 0;
         }
 
         // How far above the water level the NavMesh may sit and still count as water. The NavMesh stores heights in
         // small steps, so its flat water surface can end up slightly above the true level.
         public const float SurfaceTolerance = 0.4f;
 
-        // Height of the water surface in the current world, set by HabitatNavigation. Negative infinity when there
+        // Height of the mean water surface in the current world, set by HabitatNavigation. Negative infinity when there
         // is no water to use, so nothing counts as being in water.
         public static float SurfaceHeight { get; set; } = float.NegativeInfinity;
+
+        // Current height of the salt sea, moving with tides and tsunamis; rivers and lakes stay at SurfaceHeight.
+        public static float CurrentSeaHeight => HasWater ? SurfaceHeight + TideOffset : float.NegativeInfinity;
 
         public static bool HasWater => !float.IsNegativeInfinity(SurfaceHeight);
 
         // Water up to this deep is shallow enough for every animal to wade, set by HabitatNavigation with the surface.
         public static float WadingDepth { get; set; } = 1f;
 
-        // True when an animal whose NavMesh position is at this height is in the water. Land is never below the
-        // water level, so only the flat water surface (and the foot of the shore) is this low.
+        // True when an animal whose NavMesh position is at this height is on the mean water surface.
         public static bool IsInWater(float navigationHeight) => navigationHeight <= SurfaceHeight + SurfaceTolerance;
 
         // The areas an animal may travel through: deep water only if it can swim there, or once rivers and lakes have
-        // frozen over, on their ice.
-        public static int AreaMask(bool canSwimDeepWater) =>
-            canSwimDeepWater ? AllAreas : FreshWaterFrozen ? WadingAreas | (1 << FreshDeepWaterArea) : WadingAreas;
+        // frozen over, on their ice; coastal bands deeper than wadingDepth during a surge also close to non-swimmers.
+        public static int AreaMask(bool canSwimDeepWater)
+        {
+            if (canSwimDeepWater) return AllAreas;
+            int mask = (FreshWaterFrozen ? WadingAreas | (1 << FreshDeepWaterArea) : WadingAreas) & ~ClosedSurgeAreas;
+            return mask;
+        }
 
-        public enum Surface { None, Land, ShallowWater, DeepWater, DeadZone, FreshShallowWater, FreshDeepWater }
+        public enum Surface
+        {
+            None,
+            Land,
+            ShallowWater,
+            DeepWater,
+            DeadZone,
+            FreshShallowWater,
+            FreshDeepWater,
+            LowShore,
+            TidalFlat
+        }
 
-        // One corner of a navigation triangle: land an animal can stand on, water of some depth (perhaps in a dead
-        // zone, perhaps fresh), or neither (a cliff, or outside the habitat).
+        // One corner of a navigation triangle: land an animal can stand on (perhaps on the low tidal shore), water of
+        // some depth (perhaps on the tidal flat, in a dead zone, or fresh), or neither (a cliff, or outside the habitat).
         public readonly struct Corner
         {
             public readonly bool usable;
@@ -129,34 +232,47 @@ namespace Boreal.Animals
             public readonly float depth;
             public readonly bool deadZone;
             public readonly bool fresh;
+            public readonly bool lowShore;
+            public readonly bool tidalFlat;
 
-            Corner(bool usable, bool isWater, float depth, bool deadZone, bool fresh)
+            Corner(bool usable, bool isWater, float depth, bool deadZone, bool fresh, bool lowShore, bool tidalFlat)
             {
                 this.usable = usable;
                 this.isWater = isWater;
                 this.depth = depth;
                 this.deadZone = deadZone;
                 this.fresh = fresh;
+                this.lowShore = lowShore;
+                this.tidalFlat = tidalFlat;
             }
 
             public static Corner Unusable => default;
-            public static Corner Land => new Corner(true, false, 0f, false, false);
+            public static Corner Land => new Corner(true, false, 0f, false, false, false, false);
+            public static Corner LowShore => new Corner(true, false, 0f, false, false, true, false);
+            public static Corner TidalFlat(float depth) =>
+                new Corner(true, true, Mathf.Max(0f, depth), false, false, false, true);
             public static Corner Water(float depth, bool deadZone = false, bool fresh = false) =>
-                new Corner(true, true, Mathf.Max(0f, depth), deadZone && !fresh, fresh);
+                new Corner(true, true, Mathf.Max(0f, depth), deadZone && !fresh, fresh, false, false);
         }
 
         // The surface a navigation triangle becomes. Any unusable corner leaves a hole. A triangle with no water is
-        // land. A triangle with water is water, including the ramp from the shore down into it. Water no deeper than
-        // wadingDepth at every corner is shallow; anything deeper is deep water, or dead zone if any corner is in one.
-        // Water is fresh when every water corner is: where a river meets the sea, the sea wins, so the mouth never
-        // freezes into a bridge out to sea.
+        // land, or LowShore when any corner sits in the high-tide shore band. A triangle whose water corners all lie on
+        // the tidal flat (including the ramp onto the shore) is TidalFlat. Deeper salt or fresh water classifies as
+        // shallow, deep or dead zone; where a river meets the sea, the sea wins, so river mouths never freeze across.
         public static Surface ClassifyTriangle(Corner a, Corner b, Corner c, float wadingDepth)
         {
             if (!a.usable || !b.usable || !c.usable) return Surface.None;
-            if (!a.isWater && !b.isWater && !c.isWater) return Surface.Land;
+            if (!a.isWater && !b.isWater && !c.isWater)
+            {
+                return a.lowShore || b.lowShore || c.lowShore ? Surface.LowShore : Surface.Land;
+            }
 
             bool fresh = (!a.isWater || a.fresh) && (!b.isWater || b.fresh) && (!c.isWater || c.fresh);
             float deepest = Mathf.Max(a.depth, Mathf.Max(b.depth, c.depth));
+            bool onTidalFlat = !fresh && deepest <= DayCycle.SpringTide &&
+                               (a.tidalFlat || b.tidalFlat || c.tidalFlat) &&
+                               (!a.isWater || a.tidalFlat) && (!b.isWater || b.tidalFlat) && (!c.isWater || c.tidalFlat);
+            if (onTidalFlat) return Surface.TidalFlat;
             if (deepest <= wadingDepth) return fresh ? Surface.FreshShallowWater : Surface.ShallowWater;
             if (fresh) return Surface.FreshDeepWater;
             return a.deadZone || b.deadZone || c.deadZone ? Surface.DeadZone : Surface.DeepWater;
@@ -169,6 +285,8 @@ namespace Boreal.Animals
             Surface.DeadZone => DeadZoneArea,
             Surface.FreshShallowWater => FreshShallowWaterArea,
             Surface.FreshDeepWater => FreshDeepWaterArea,
+            Surface.LowShore => LowShoreArea,
+            Surface.TidalFlat => TidalFlatArea,
             _ => 0
         };
 

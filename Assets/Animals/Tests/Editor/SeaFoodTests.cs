@@ -136,5 +136,35 @@ namespace Boreal.Animals.Tests
                 Assert.IsFalse(string.IsNullOrEmpty(SeaFoodRules.PlantName(biome)));
             }
         }
+
+        [Test]
+        public void TidalFlatsGrowBothSeaweedAndMusselsAndLooksBuildCleanly()
+        {
+            Assert.Greater(Rules.TidalYield(TidalFood.Seaweed).chance, 0f);
+            Assert.Greater(Rules.TidalYield(TidalFood.Mussels).chance, 0f);
+            Assert.Greater(Rules.TidalYield(TidalFood.Mussels).nutrition, Rules.TidalYield(TidalFood.Seaweed).nutrition);
+
+            Assert.AreEqual(TidalFood.None, SeaFoodRules.ChooseTidalFood(SeaBiome.None, 0.2f));
+            Assert.AreEqual(TidalFood.None, SeaFoodRules.ChooseTidalFood(SeaBiome.DeadZone, 0.2f));
+            Assert.AreEqual(TidalFood.Mussels, SeaFoodRules.ChooseTidalFood(SeaBiome.SeagrassMeadow, 0.1f));
+            Assert.AreEqual(TidalFood.Seaweed, SeaFoodRules.ChooseTidalFood(SeaBiome.SeagrassMeadow, 0.8f));
+            Assert.AreEqual("Seaweed", SeaFoodRules.TidalName(TidalFood.Seaweed));
+            Assert.AreEqual("Mussels", SeaFoodRules.TidalName(TidalFood.Mussels));
+
+            GameObject seaweed = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            GameObject mussels = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                SeaPlantLooks.DressTidal(seaweed, TidalFood.Seaweed, 0.25f);
+                SeaPlantLooks.DressTidal(mussels, TidalFood.Mussels, 0.25f);
+                Assert.IsNotNull(seaweed.transform.Find("Look/Fronds"));
+                Assert.IsNotNull(mussels.transform.Find("Look/Shells"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(seaweed);
+                Object.DestroyImmediate(mussels);
+            }
+        }
     }
 }

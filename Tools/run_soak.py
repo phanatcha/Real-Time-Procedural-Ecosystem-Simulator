@@ -42,6 +42,7 @@ parser.add_argument('--size-scaling', default='1',
 parser.add_argument('--thirst', default='1', help='0 switches thirst off on every animal')
 parser.add_argument('--own-kind', default='1', help='0 stops animals hunting their own species (item 66), for control runs')
 parser.add_argument('--daynight', default='1', help='0 switches day and night off (always midday), for control runs')
+parser.add_argument('--tides', default='1', help='0 switches daily tides off (item 77), for control runs')
 parser.add_argument('--natural-events', default='1',
                     help='0 stops natural events (wildfires, item 78) starting by themselves; god tools can still start them')
 parser.add_argument('--fires', default='1', help='0 switches wildfires off altogether (item 79), for control runs')
@@ -114,7 +115,7 @@ if args.split_persistence is not None:
     command += ['-soakSplitPersistence', args.split_persistence]
 if args.merge_share is not None:
     command += ['-soakMergeShare', args.merge_share]
-command += ['-soakThirst', args.thirst, '-soakDayNight', args.daynight, '-soakOwnKind', args.own_kind]
+command += ['-soakThirst', args.thirst, '-soakDayNight', args.daynight, '-soakTides', args.tides, '-soakOwnKind', args.own_kind]
 command += ['-soakNaturalEvents', args.natural_events, '-soakFires', args.fires, '-soakFuelProbe', args.fuel_probe]
 if args.fire_strikes is not None:
     command += ['-soakFireStrikes', args.fire_strikes]

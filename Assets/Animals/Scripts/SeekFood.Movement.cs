@@ -33,10 +33,15 @@ namespace Boreal.Animals
             bool targetMoved = !hasPreyPathDestination ||
                                (targetPosition - lastPreyPathDestination).sqrMagnitude >=
                                movementThreshold * movementThreshold;
-            bool pathMissing = !agent.pathPending && !agent.hasPath;
+            float range = CurrentAttackRange;
+            bool outOfRange = (targetPosition - transform.position).sqrMagnitude > range * range;
+            // Stopping distance (> 0) brings the agent to a halt with hasPath still true; if the target slipped
+            // outside attack/courtship range by less than movementThreshold, refresh instead of waiting out the timer.
+            bool pathEnded = !agent.pathPending &&
+                             (!agent.hasPath || (outOfRange && agent.remainingDistance <= agent.stoppingDistance + 0.1f));
 
             if (preyPathRefreshTimer <= 0f &&
-                (targetChanged || targetMoved || pathMissing))
+                (targetChanged || targetMoved || pathEnded))
             {
                 if (TrySetPreyDestination(targetPosition))
                 {
@@ -125,12 +130,17 @@ namespace Boreal.Animals
                 away = new Vector3(randomDirection.x, 0f, randomDirection.y);
             }
 
-            Vector3 candidate = transform.position + away.normalized * fleeDistance;
-            ClampDestinationCandidate(ref candidate);
-
-            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 25f, DestinationAreas))
+            away.Normalize();
+            foreach (float share in new[] { 1f, 0.5f, 0.25f })
             {
-                TrySetDestination(hit.position);
+                Vector3 candidate = transform.position + away * (fleeDistance * share);
+                ClampDestinationCandidate(ref candidate);
+
+                if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 25f, DestinationAreas))
+                {
+                    TrySetDestination(hit.position);
+                    return;
+                }
             }
         }
 
@@ -196,6 +206,15 @@ namespace Boreal.Animals
             if (terrainWorld != null)
             {
                 candidate = terrainWorld.ClampToHabitableBounds(candidate);
+                // At low tide non-swimmers may wander onto the exposed tidal flat, so keep coastal candidates there
+                // instead of snapping them back behind the mean shoreline.
+                if (WaterAccess.TidalFlatExposed && terrainWorld.TryGetSample(candidate, out EnvironmentSample coastal) &&
+                    coastal.isValid && coastal.isWater && !WaterAccess.IsFresh(coastal) &&
+                    WaterAccess.SurfaceHeight - coastal.position.y <= DayCycle.SpringTide)
+                {
+                    candidate = coastal.position;
+                    return;
+                }
                 if (terrainWorld.TryFindWalkableGround(candidate, 30f, out Vector3 ground))
                 {
                     candidate = ground;
