@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.IO;
+using Boreal.Animals.Editor;
 using NUnit.Framework;
 
 namespace Boreal.Animals.Tests
@@ -93,6 +95,34 @@ namespace Boreal.Animals.Tests
             Assert.IsTrue(schedule.Take(50, 10));
             schedule.Reset();
             Assert.IsTrue(schedule.Take(0, 10));
+        }
+
+        [Test]
+        public void PlayerBuildsFallBackToEmbeddedBuildRevisionWhileExplicitAndEditorTakePrecedence()
+        {
+            Func<string> savedProvider = SimulationRunRecorder.RevisionProvider;
+            try
+            {
+                SimulationRunRecorder.RevisionProvider = () => "editor-sha";
+                Assert.AreEqual("explicit-label", SimulationRunRecorder.ResolveRevision("explicit-label", "player-sha"));
+                Assert.AreEqual("editor-sha", SimulationRunRecorder.ResolveRevision("unrecorded", "player-sha"));
+
+                // Simulate a standalone player build where the Editor assembly's RevisionProvider is absent.
+                SimulationRunRecorder.RevisionProvider = null;
+                Assert.AreEqual("player-sha", SimulationRunRecorder.ResolveRevision("unrecorded", "  player-sha\n"));
+                Assert.AreEqual("unrecorded", SimulationRunRecorder.ResolveRevision("unrecorded", null));
+
+                RunRevisionStamp.WriteBuildAsset("abc12345+dirty");
+                Assert.IsTrue(File.Exists(RunRevisionStamp.BuildAssetPath));
+                Assert.AreEqual("abc12345+dirty", SimulationRunRecorder.ResolveRevision("unrecorded"));
+                Assert.AreEqual("override", SimulationRunRecorder.ResolveRevision("override"));
+            }
+            finally
+            {
+                RunRevisionStamp.RemoveBuildAsset();
+                SimulationRunRecorder.RevisionProvider = savedProvider;
+            }
+            Assert.IsFalse(File.Exists(RunRevisionStamp.BuildAssetPath));
         }
     }
 }

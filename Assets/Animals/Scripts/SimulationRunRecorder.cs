@@ -14,15 +14,28 @@ namespace Boreal.Animals
     [DefaultExecutionOrder(900)]
     public sealed class SimulationRunRecorder : MonoBehaviour
     {
+        public const string BuildRevisionResource = "BuildRevision";
         [Min(0.1f)] public float sampleInterval = 10f;
-        [Tooltip("Explicit revision label, or unrecorded to resolve the Git commit automatically in the Editor.")]
+        [Tooltip("Explicit revision label, or unrecorded to resolve the Git commit automatically in the Editor or from a stamped player build.")]
         public string sourceRevision = "unrecorded";
-        // Supplied by the Editor assembly. Runtime builds can set sourceRevision explicitly.
+        // Supplied by the Editor assembly. Player builds fall back to Resources/BuildRevision stamped at build time.
         public static Func<string> RevisionProvider { get; set; }
-        public static string ResolveRevision(string explicitRevision)
+        public static string ResolveRevision(string explicitRevision) =>
+            ResolveRevision(explicitRevision, LoadEmbeddedRevision());
+
+        public static string ResolveRevision(string explicitRevision, string embeddedRevision)
         {
             if (!string.IsNullOrWhiteSpace(explicitRevision) && explicitRevision != "unrecorded") return explicitRevision;
-            return RevisionProvider?.Invoke() ?? "unrecorded";
+            string provided = RevisionProvider?.Invoke();
+            if (!string.IsNullOrWhiteSpace(provided) && provided != "unrecorded") return provided;
+            string embedded = embeddedRevision?.Trim();
+            return !string.IsNullOrEmpty(embedded) && embedded != "unrecorded" ? embedded : "unrecorded";
+        }
+
+        static string LoadEmbeddedRevision()
+        {
+            TextAsset stamped = Resources.Load<TextAsset>(BuildRevisionResource);
+            return stamped != null ? stamped.text : null;
         }
         public string experiment = "exploratory";
         public string OutputDirectory { get; private set; }

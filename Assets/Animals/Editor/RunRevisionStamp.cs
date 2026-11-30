@@ -1,17 +1,67 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
 using UnityEngine;
 
 namespace Boreal.Animals.Editor
 {
+    // Stamps recordings with the Git commit (+dirty when uncommitted) in the Editor and bakes the same revision into a
+    // temporary Resources TextAsset during player builds so standalone players stamp metadata.json without needing Git.
     [InitializeOnLoad]
-    public static class RunRevisionStamp
+    public sealed class RunRevisionStamp : IPreprocessBuildWithReport, IPostprocessBuildWithReport
     {
-        static RunRevisionStamp() => SimulationRunRecorder.RevisionProvider = ReadRevision;
+        public const string BuildAssetPath = "Assets/Animals/Resources/" + SimulationRunRecorder.BuildRevisionResource + ".txt";
 
-        static string ReadRevision()
+        public int callbackOrder => 0;
+
+        static RunRevisionStamp()
+        {
+            SimulationRunRecorder.RevisionProvider = ReadRevision;
+            EditorApplication.delayCall += CleanupLeftoverBuildAsset;
+        }
+
+        static void CleanupLeftoverBuildAsset()
+        {
+            if (!BuildPipeline.isBuildingPlayer && File.Exists(BuildAssetPath))
+            {
+                RemoveBuildAsset();
+            }
+        }
+
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            // Read Git state before writing the temporary asset so BuildRevision.txt never marks a clean tree +dirty.
+            string revision = ReadRevision();
+            WriteBuildAsset(revision);
+        }
+
+        public void OnPostprocessBuild(BuildReport report)
+        {
+            RemoveBuildAsset();
+        }
+
+        public static void WriteBuildAsset(string revision)
+        {
+            string value = string.IsNullOrWhiteSpace(revision) ? "unrecorded" : revision.Trim();
+            string directory = Path.GetDirectoryName(BuildAssetPath);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(BuildAssetPath, value, new UTF8Encoding(false));
+            AssetDatabase.ImportAsset(BuildAssetPath, ImportAssetOptions.ForceSynchronousImport);
+        }
+
+        public static void RemoveBuildAsset()
+        {
+            if (AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(BuildAssetPath) != null || File.Exists(BuildAssetPath))
+            {
+                AssetDatabase.DeleteAsset(BuildAssetPath);
+            }
+        }
+
+        public static string ReadRevision()
         {
             try
             {

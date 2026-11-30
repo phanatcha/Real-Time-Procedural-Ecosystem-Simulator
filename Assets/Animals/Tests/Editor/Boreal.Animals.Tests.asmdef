@@ -3,6 +3,7 @@
     "rootNamespace": "Boreal.Animals.Tests",
     "references": [
         "Boreal.Animals",
+        "Boreal.Animals.Editor",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
         "Boreal.World",

@@ -112,3 +112,8 @@ InitTestScene*.unity*
 # Scenes Unity saves after a crash
 /[Aa]ssets/_Recovery/
 /[Aa]ssets/_Recovery.meta
+
+# Temporary build-time revision asset created for player builds (RunRevisionStamp)
+/[Aa]ssets/Animals/Resources/BuildRevision.txt
+/[Aa]ssets/Animals/Resources/BuildRevision.txt.meta
+
