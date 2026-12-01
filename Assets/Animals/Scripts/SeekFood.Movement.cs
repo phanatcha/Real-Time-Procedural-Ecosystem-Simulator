@@ -86,7 +86,8 @@ namespace Boreal.Animals
                 ? (geneMoveSpeed > 0f ? geneMoveSpeed : moveSpeed) * waterMovement.SpeedMultiplier(bodyEffects.swimmingAbility)
                 : moveSpeed * snowSpeedMultiplier;
             float agedMultiplier = Mathf.Lerp(Mathf.Clamp01(agedSpeedFloor), 1f, Vigour);
-            agent.speed = Mathf.Max(0.01f, baseSpeed * growth * multiplier * temperatureMultiplier * agedMultiplier);
+            agent.speed = Mathf.Max(0.01f, baseSpeed * growth * multiplier * temperatureMultiplier *
+                                           agedMultiplier * DiseaseSpeedMultiplier);
         }
 
         public float GetCurrentMovementSpeed()
@@ -131,9 +132,10 @@ namespace Boreal.Animals
             }
 
             away.Normalize();
+            float runDistance = EffectiveFleeDistance;
             foreach (float share in new[] { 1f, 0.5f, 0.25f })
             {
-                Vector3 candidate = transform.position + away * (fleeDistance * share);
+                Vector3 candidate = transform.position + away * (runDistance * share);
                 ClampDestinationCandidate(ref candidate);
 
                 if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 25f, DestinationAreas))

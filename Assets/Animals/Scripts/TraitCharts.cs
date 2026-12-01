@@ -43,6 +43,7 @@ namespace Boreal.Animals
             AnimalGene.Torpor,
             AnimalGene.MutationRate,
             AnimalGene.LitterSize,
+            AnimalGene.Boldness,
             AnimalGene.MarkerA,
             AnimalGene.MarkerB,
             AnimalGene.MarkerC
@@ -134,6 +135,7 @@ namespace Boreal.Animals
             AnimalGene.Nocturnality => "Nocturnal",
             AnimalGene.NightVision => "Night eyes",
             AnimalGene.AgeingOnset => "Age onset",
+            AnimalGene.Boldness => "Boldness",
             AnimalGene.MarkerA => "Marker A",
             AnimalGene.MarkerB => "Marker B",
             AnimalGene.MarkerC => "Marker C",

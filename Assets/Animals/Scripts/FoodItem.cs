@@ -23,10 +23,17 @@ namespace Boreal.Animals
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly Color SpoiledColor = new Color(0.24f, 0.2f, 0.07f, 1f);
 
+        // Share of a carcass's raw nutrition returned to nearby soil when eaten (bones, scraps and droppings); a
+        // carcass that rots away uneaten returns all of its nutrition to the soil (item 25).
+        public const float CarcassMealNutrientShare = 0.35f;
+
+        public static event System.Action<Vector3, float> CarcassNutrientsReturned;
+
         [Header("Food Properties")]
         public FoodType foodType = FoodType.Plant;
         public float nutritionValue = 50f;
         public string sourceSpeciesName;
+        [SerializeField] private bool isCarcass;
 
         [Header("Accessibility")]
         [Tooltip("Optional minimum feeding reach. Vertical height is checked automatically; use this for branches or other access difficulty.")]
@@ -92,6 +99,7 @@ namespace Boreal.Animals
         public static IEnumerable<FoodItem> ActiveItems => activeItems;
         public static int ActiveCount => activeItems.Count;
         public bool IsAvailable => !consumed && isActiveAndEnabled;
+        public bool IsCarcass => isCarcass;
         public bool IsPerishable => referenceLifetime > 0f && IsFinite(referenceLifetime);
         public float Freshness => freshness;
         // Gone off but still there: only animals with a scavenger gut can eat it.
@@ -104,6 +112,7 @@ namespace Boreal.Animals
         {
             activeItems.Clear();
             itemsByCell.Clear();
+            CarcassNutrientsReturned = null;
         }
 
         void OnEnable()
@@ -207,6 +216,7 @@ namespace Boreal.Animals
                 spoiledRemaining = Mathf.Max(0f, spoiledRemaining - decay / spoiledLifetime);
                 if (spoiledRemaining <= 0f)
                 {
+                    ReturnCarcassNutrients(1f);
                     RemoveFromSimulation();
                 }
 
@@ -226,6 +236,7 @@ namespace Boreal.Animals
             }
             else
             {
+                ReturnCarcassNutrients(1f);
                 RemoveFromSimulation();
             }
         }
@@ -322,8 +333,17 @@ namespace Boreal.Animals
             }
 
             nutrition = CurrentNutrition;
+            ReturnCarcassNutrients(CarcassMealNutrientShare);
             RemoveFromSimulation();
             return true;
+        }
+
+        void ReturnCarcassNutrients(float share)
+        {
+            if (isCarcass && nutritionValue > 0f && share > 0f)
+            {
+                CarcassNutrientsReturned?.Invoke(GroundPosition, nutritionValue * share);
+            }
         }
 
         void RemoveFromSimulation()
@@ -364,6 +384,7 @@ namespace Boreal.Animals
 
             FoodItem foodItem = carcass.AddComponent<FoodItem>();
             foodItem.Configure(FoodType.Meat, rawNutrition, sourceSpecies, lifetime, spoiledFor: spoiledLifetime);
+            foodItem.isCarcass = true;
 
             MeshRenderer renderer = carcass.GetComponent<MeshRenderer>();
             MaterialPropertyBlock propertyBlock = new MaterialPropertyBlock();

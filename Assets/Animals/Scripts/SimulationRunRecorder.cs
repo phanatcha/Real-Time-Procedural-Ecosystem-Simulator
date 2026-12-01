@@ -63,7 +63,8 @@ namespace Boreal.Animals
             // cross-species births at the end of population.csv and species.csv, and parent_distance in lives.csv after
             // young (item 63). 13: species.csv gained where each species split off, the trait that set it furthest
             // apart and the species it merged back into (item 64); events.csv gained speciation and species merge events.
-            public int schemaVersion = 13;
+            // 14: traits.csv and lives.csv gained the Boldness gene (item 17).
+            public int schemaVersion = 14;
             public string startedUtc, sourceRevision, experiment, unityVersion, worldSeed;
             public float sampleInterval;
             public bool offscreenEnabled;

@@ -73,6 +73,8 @@ namespace Boreal.Animals
         public float mutationRate;
         [Tooltip("Average litter size gene: how many young a member's birth has on average.")]
         public float litterSize;
+        [Tooltip("Average boldness gene (0 cautious to 1 bold, item 17).")]
+        public float boldness;
         [Tooltip("Average number of harmful mutations carried, each adding to energy use.")]
         public float harmfulMutations;
         [Tooltip("Average generation of the living members at the last census. Founders are generation 0.")]
@@ -314,6 +316,11 @@ namespace Boreal.Animals
         public double BreedingWaitSeconds { get; private set; }
         // Deaths in this world while it was night (the day clock's daylight under half), for the run recorder.
         public int DeathsAtNight { get; private set; }
+        // Contagious disease cases started in this world (item 50).
+        public int TotalInfections { get; private set; }
+
+        public void NoteInfection() => TotalInfections++;
+        public void InvalidatePerceptionGrid() => agentGridStale = true;
 
         [Header("God Tools")]
         [Tooltip("Multiplies every mutation chance at birth for all animals, on top of each animal's mutation rate " +
@@ -553,6 +560,7 @@ namespace Boreal.Animals
             BreedingWaitEpisodes = 0;
             BreedingWaitSeconds = 0;
             DeathsAtNight = 0;
+            TotalInfections = 0;
             events.Clear();
             mutationMultiplier = 1f;
             AverageGeneration = 0f;
@@ -1186,6 +1194,7 @@ namespace Boreal.Animals
             record.breedingThreshold = Mathf.Lerp(record.breedingThreshold, agent.reproductionThreshold, weight);
             record.mutationRate = Mathf.Lerp(record.mutationRate, agent.mutationRate, weight);
             record.litterSize = Mathf.Lerp(record.litterSize, agent.litterSize, weight);
+            record.boldness = Mathf.Lerp(record.boldness, agent.boldness, weight);
             record.harmfulMutations = Mathf.Lerp(record.harmfulMutations, agent.HarmfulMutations, weight);
             if (record.perkShares == null || record.perkShares.Length != AnimalGenome.PerkCount)
             {

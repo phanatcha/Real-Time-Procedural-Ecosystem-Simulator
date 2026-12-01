@@ -89,6 +89,18 @@ namespace Boreal.Animals
         [Tooltip("How far a sea plant's centre floats above the water surface, in world units.")]
         [Min(0f)] public float seaFoodSurfaceOffset = 0.3f;
 
+        [Header("Nutrient Cycle")]
+        [Tooltip("Carcasses return nutrients to nearby soil when eaten or decayed, speeding up plant regrowth (item 25).")]
+        public bool enableNutrientCycle = true;
+        [Tooltip("Metres around a carcass within which land plant sites receive soil nutrients.")]
+        [Min(1f)] public float fertilityRadius = 28f;
+        [Tooltip("Simulated seconds for a soil fertility boost to decay by half.")]
+        [Min(1f)] public float fertilityHalfLifeSeconds = 120f;
+        [Tooltip("Regrowth rate bonus added directly beneath a 100-energy carcass (1.0 doubles regrowth speed there).")]
+        [Min(0f)] public float fertilityPerHundredEnergy = 1f;
+        [Tooltip("Largest regrowth bonus soil fertility can add on top of normal regrowth (2.0 caps at 3x speed).")]
+        [Min(0f)] public float maxFertilityBonus = 2f;
+
         [Header("Runtime")]
         [SerializeField] private int loadedTileCount;
         [SerializeField] private int shownTileCount;
@@ -98,6 +110,7 @@ namespace Boreal.Animals
         [SerializeField] private int seaPlantsEaten;
         [SerializeField] private int tidalFoodsEaten;
         [SerializeField] private int buriedPlantCount;
+        [SerializeField] private int fertilisedSiteCount;
 
         // Plant sites whose seasonal values are refreshed per frame after the season moves on a step. Thousands of
         // sites can be loaded, so a refresh is spread over a few frames.
@@ -136,8 +149,17 @@ namespace Boreal.Animals
             public bool buried;
             // Simulated Time.time until which the site grows nothing, after a wildfire (item 79); 0 when undisturbed.
             public float disturbedUntil;
+            // Extra regrowth rate from nearby carcasses returning nutrients to the soil (item 25); 0 when unfertilised.
+            public float fertility;
             // The SeasonClock step these were last refreshed for; -1, as without seasons, means unchanged.
             public int seasonStep = -1;
+        }
+
+        private struct FertilityDeposit
+        {
+            public Vector3 position;
+            public float peakBonus;
+            public float time;
         }
 
         private sealed class FoodTile
@@ -203,6 +225,7 @@ namespace Boreal.Animals
         private readonly Dictionary<Vector2Int, FoodTile> tiles = new Dictionary<Vector2Int, FoodTile>();
         private readonly HashSet<Vector2Int> neededTiles = new HashSet<Vector2Int>();
         private readonly List<Vector2Int> expiredRequests = new List<Vector2Int>();
+        private readonly List<FertilityDeposit> recentDeposits = new List<FertilityDeposit>();
         private int worldSeed;
         private int worldVersion;
         private float refreshTimer;
@@ -217,6 +240,20 @@ namespace Boreal.Animals
         public int TidalFoodsEaten => tidalFoodsEaten;
         // Grown plants in shown tiles that snow or withered grass hides, so they aren't shown.
         public int BuriedPlantCount => buriedPlantCount;
+        // Shown land plant sites currently enriched by nearby carcasses (item 25).
+        public int FertilisedSiteCount => fertilisedSiteCount;
+
+        void OnEnable()
+        {
+            FoodItem.CarcassNutrientsReturned += OnCarcassNutrientsReturned;
+        }
+
+        void OnDisable()
+        {
+            FoodItem.CarcassNutrientsReturned -= OnCarcassNutrientsReturned;
+        }
+
+        void OnCarcassNutrientsReturned(Vector3 position, float energy) => Fertilise(position, energy);
 
         // Forgets every plant, for a newly generated world. The seed decides the new plant layout.
         public void ResetWorld(int seed)
@@ -232,6 +269,7 @@ namespace Boreal.Animals
             }
 
             tiles.Clear();
+            recentDeposits.Clear();
             worldSeed = seed;
             worldVersion++;
             refreshTimer = 0f;
@@ -243,6 +281,7 @@ namespace Boreal.Animals
             seaPlantsEaten = 0;
             tidalFoodsEaten = 0;
             buriedPlantCount = 0;
+            fertilisedSiteCount = 0;
         }
 
         void Update()
@@ -299,21 +338,33 @@ namespace Boreal.Animals
             }
         }
 
+        public void TickPlants(float deltaTime) => UpdatePlants(deltaTime);
+
         void UpdatePlants(float deltaTime)
         {
             int created = 0;
             int seasonRefreshes = 0;
             int seasonStep = SeasonClock.Step;
             SeasonConditions season = SeasonClock.Conditions;
+            float fertilityDecay = deltaTime > 0f
+                ? Mathf.Pow(0.5f, deltaTime / Mathf.Max(1f, fertilityHalfLifeSeconds))
+                : 1f;
             shownPlantCount = 0;
             shownSeaPlantCount = 0;
             buriedPlantCount = 0;
+            fertilisedSiteCount = 0;
             foreach (FoodTile tile in tiles.Values)
             {
                 if (tile.sites == null) continue;
 
                 foreach (PlantSite site in tile.sites)
                 {
+                    if (site.fertility > 0f)
+                    {
+                        site.fertility *= fertilityDecay;
+                        if (site.fertility < 0.01f) site.fertility = 0f;
+                        else if (enableNutrientCycle && tile.shown) fertilisedSiteCount++;
+                    }
                     if (site.isTall && tile.shown && site.tree == null) AddSpruce(site);
                     if (site.seasonStep != seasonStep && seasonRefreshes < SeasonRefreshesPerFrame)
                     {
@@ -348,7 +399,8 @@ namespace Boreal.Animals
                     if (site.disturbedUntil > Time.time) continue;
                     if (site.regrowProgress < 1f)
                     {
-                        site.regrowProgress += deltaTime * site.seasonalGrowth * growthMultiplier / site.regrowSeconds;
+                        float fertilityBoost = enableNutrientCycle ? 1f + site.fertility : 1f;
+                        site.regrowProgress += deltaTime * site.seasonalGrowth * growthMultiplier * fertilityBoost / site.regrowSeconds;
                         if (site.regrowProgress < 1f) continue;
                     }
 
@@ -472,6 +524,10 @@ namespace Boreal.Animals
                     site.disturbedUntil = disturbedUntil;
                     site.regrowProgress = 0f;
                 }
+                if (enableNutrientCycle && recentDeposits.Count > 0)
+                {
+                    site.fertility = SampleDepositsAt(site.position);
+                }
                 tile.sites.Add(site);
             }
 
@@ -577,6 +633,86 @@ namespace Boreal.Animals
                 }
             }
             return destroyed;
+        }
+
+        // Enriches land plant sites within fertilityRadius of a consumed or decayed carcass (item 25), speeding up
+        // their regrowth until the soil nutrients decay away. Returns how many loaded sites were enriched at once.
+        public int Fertilise(Vector3 position, float energy)
+        {
+            if (!enableNutrientCycle || energy <= 0f || fertilityRadius <= 0f ||
+                fertilityPerHundredEnergy <= 0f || maxFertilityBonus <= 0f)
+            {
+                return 0;
+            }
+
+            float peakBonus = Mathf.Min(maxFertilityBonus, (energy / 100f) * fertilityPerHundredEnergy);
+            if (peakBonus <= 0f) return 0;
+
+            PruneExpiredDeposits();
+            if (recentDeposits.Count >= 128) recentDeposits.RemoveAt(0);
+            recentDeposits.Add(new FertilityDeposit { position = position, peakBonus = peakBonus, time = Time.time });
+
+            float radiusSq = fertilityRadius * fertilityRadius;
+            int minX = Mathf.FloorToInt((position.x - fertilityRadius) / tileSize);
+            int maxX = Mathf.FloorToInt((position.x + fertilityRadius) / tileSize);
+            int minZ = Mathf.FloorToInt((position.z - fertilityRadius) / tileSize);
+            int maxZ = Mathf.FloorToInt((position.z + fertilityRadius) / tileSize);
+            int enriched = 0;
+            for (int tileZ = minZ; tileZ <= maxZ; tileZ++)
+            {
+                for (int tileX = minX; tileX <= maxX; tileX++)
+                {
+                    if (!tiles.TryGetValue(new Vector2Int(tileX, tileZ), out FoodTile tile) || tile.sites == null) continue;
+                    foreach (PlantSite site in tile.sites)
+                    {
+                        if (site.seaBiome != SeaBiome.None) continue;
+                        float dx = site.position.x - position.x;
+                        float dz = site.position.z - position.z;
+                        float distSq = dx * dx + dz * dz;
+                        if (distSq >= radiusSq) continue;
+                        float falloff = 1f - distSq / radiusSq;
+                        site.fertility = Mathf.Min(maxFertilityBonus, site.fertility + peakBonus * falloff);
+                        enriched++;
+                    }
+                }
+            }
+            return enriched;
+        }
+
+        // Current soil fertility bonus (0 up to maxFertilityBonus) at a world position from recent carcass deposits.
+        public float FertilityAt(Vector3 position) => enableNutrientCycle ? SampleDepositsAt(position) : 0f;
+
+        float SampleDepositsAt(Vector3 position)
+        {
+            PruneExpiredDeposits();
+            if (recentDeposits.Count == 0 || fertilityRadius <= 0f || maxFertilityBonus <= 0f) return 0f;
+            float radiusSq = fertilityRadius * fertilityRadius;
+            float halfLife = Mathf.Max(1f, fertilityHalfLifeSeconds);
+            float now = Time.time;
+            float bonus = 0f;
+            for (int i = 0; i < recentDeposits.Count; i++)
+            {
+                FertilityDeposit deposit = recentDeposits[i];
+                float dx = position.x - deposit.position.x;
+                float dz = position.z - deposit.position.z;
+                float distSq = dx * dx + dz * dz;
+                if (distSq >= radiusSq) continue;
+                float decay = Mathf.Pow(0.5f, Mathf.Max(0f, now - deposit.time) / halfLife);
+                bonus += deposit.peakBonus * decay * (1f - distSq / radiusSq);
+            }
+            return Mathf.Min(maxFertilityBonus, bonus);
+        }
+
+        void PruneExpiredDeposits()
+        {
+            if (recentDeposits.Count == 0) return;
+            float halfLife = Mathf.Max(1f, fertilityHalfLifeSeconds);
+            float now = Time.time;
+            for (int i = recentDeposits.Count - 1; i >= 0; i--)
+            {
+                float decay = Mathf.Pow(0.5f, Mathf.Max(0f, now - recentDeposits[i].time) / halfLife);
+                if (recentDeposits[i].peakBonus * decay < 0.01f) recentDeposits.RemoveAt(i);
+            }
         }
 
         // Puts plants down on walkable ground within radius of centre, for god tools (item 31). They are eaten like

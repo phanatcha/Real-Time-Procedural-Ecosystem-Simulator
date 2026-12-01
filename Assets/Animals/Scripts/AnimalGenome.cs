@@ -48,9 +48,13 @@ namespace Boreal.Animals
         MarkerC,
         // 10 to 1200 simulated seconds: the age at which the animal starts to age (item 68). From then its vigour falls
         // over SeekFood's Ageing Span, taking its health, speed and fertility with it, until it dies of old age. A later
-        // onset costs upkeep, as repair does (SeekFood.repairMetabolicWeight). Last in the list so genomes saved before
-        // it keep their genes in place.
-        AgeingOnset
+        // onset costs upkeep, as repair does (SeekFood.repairMetabolicWeight).
+        AgeingOnset,
+        // 0 to 1, starting at 0.5 in founders: how bold or cautious the animal is (item 17). Bold animals explore wider,
+        // stand and fight at lower odds, tolerate distant unengaged threats while feeding, and accept higher injury risk
+        // when hunting; cautious animals stay local, flee earlier and further, and pick safer prey. Appended at the end
+        // so existing gene indices stay unchanged.
+        Boldness
     }
 
     // Where a body part can grow on the capsule body. Paired sites grow the same part mirrored left and right.
@@ -185,8 +189,8 @@ namespace Boreal.Animals
         public static readonly int SiteCount = System.Enum.GetValues(typeof(BodySite)).Length;
         public static readonly int PerkCount = System.Enum.GetValues(typeof(AnimalPerk)).Length;
 
-        // How much one body site counts towards genetic distance, next to the numeric genes' weights (24 in
-        // total: twenty-one genes at 1, diet at 3, the markers at 0). At 0.5 a whole full-size part of difference is about
+        // How much one body site counts towards genetic distance, next to the numeric genes' weights (25 in
+        // total: twenty-two genes at 1, diet at 3, the markers at 0). At 0.5 a whole full-size part of difference is about
         // 0.018, under half the default species threshold (0.045). SpeciesManager.DefaultSpeciationThreshold describes how the weights and threshold were
         // calibrated.
         public const float BodySiteDistanceWeight = 0.5f;
@@ -312,6 +316,8 @@ namespace Boreal.Animals
                 new AnimalGeneDefinition(0f, 1f, GeneMutationStyle.Additive, 1f, 0f),
             // Steps like the lifespan: by a share of its value.
             AnimalGene.AgeingOnset => new AnimalGeneDefinition(10f, 1200f, GeneMutationStyle.Proportional, 0.01f),
+            // 0 cautious to 1 bold, stepping like the other 0-1 additive genes (item 17).
+            AnimalGene.Boldness => new AnimalGeneDefinition(0f, 1f, GeneMutationStyle.Additive, 1f),
             _ => throw new System.ArgumentOutOfRangeException(nameof(gene), gene, null)
         };
 

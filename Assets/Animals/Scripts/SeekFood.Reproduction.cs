@@ -81,8 +81,8 @@ namespace Boreal.Animals
                  "interbreed.")]
         [Range(0f, 1f)] public float fertilityFadeStart = 0.5f;
         // Whether this animal would court a partner now: mature, fed enough, able to mate, rested since its last
-        // birth, and not fleeing, fighting or already courting.
-        public bool IsAvailableAsMate => IsAlive && IsMature && MatingRules.CanMate(sexualDrive) &&
+        // birth, healthy (not ill, item 50), and not fleeing, fighting or already courting.
+        public bool IsAvailableAsMate => IsAlive && IsMature && !IsInfected && MatingRules.CanMate(sexualDrive) &&
                                          reproductionCooldownTimer <= 0f &&
                                          currentEnergy >= maxEnergy * minimumMateEnergyFraction &&
                                          currentState != State.Fleeing && currentState != State.Fighting &&
@@ -116,6 +116,12 @@ namespace Boreal.Animals
 
         void UpdateBreeding(float deltaTime)
         {
+            if (IsInfected)
+            {
+                if (seekingMate) StopMateSearch();
+                return;
+            }
+
             bool atPopulationCeiling = SpeciesManager.Instance != null &&
                                        SpeciesManager.Instance.IsAtPopulationCeilingFor(inWater);
             SpeciesManager manager = SpeciesManager.Instance;
@@ -502,6 +508,8 @@ namespace Boreal.Animals
             childScript.currentHydration = maxHydration;
             childScript.currentAge = 0f;
             childScript.bornInSimulation = true;
+            childScript.ResetDiseaseForNewborn();
+            childScript.RollBirthTemperament();
             childScript.generation = Mathf.Max(generation, partner != null ? partner.generation : 0) + 1;
             childScript.firstParent = this;
             childScript.secondParent = partner;

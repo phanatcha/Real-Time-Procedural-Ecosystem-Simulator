@@ -1,4 +1,13 @@
-# Latest verification — 28 November 2026, with Grubby neck/head eyes, distinct daughter species colours, and pause menu merge (item 33)
+# Latest verification — 30 November 2026, with nutrient cycle, contagious disease & outbreak tool, inherited boldness gene, and standalone desktop build (items 17, 25, 50)
+
+**391 passed, 0 failed, 0 skipped** in Unity 6000.4.1f1 ([NUnit XML](Logs/TestResults/20261130T144508402284Z/results.xml)), with `SpeciesSplitCalibrationTests` splitting the first species after a median of **56 generations** (runs 33 to 78, squarely inside the 40–75 target band).
+
+- `EcologyAndPersonalityTests.CarcassConsumptionAndDecayFertiliseNearbySoil` (Play Mode): verifies consumed carcasses return `CarcassMealNutrientShare` (`35%`) of their raw nutrition to soil within `fertilityRadius`, completely rotted carcasses return `100%`, soil outside `fertilityRadius` stays unfertilised, and teardown removal does not emit phantom nutrients.
+- `EcologyAndPersonalityTests.DiseaseTransmissionChanceIsInvariantAcrossOneXAndFiftyXStepSizes` and `ContagiousOutbreakHitsCrowdedHerdHarderStopsBreedingAndPreservesEnergyLedger` (Edit Mode + Play Mode): verifies `1 - exp(-hazard * dt)` transmission is invariant between `1×` (`0.02 s`) and `50×` (`0.5 s`) steps, crowded herds suffer large outbreaks while scattered animals outside `diseaseContactRadius` do not, infected animals pay higher upkeep and stop breeding, recovered animals gain temporary immunity, and `EnergyLedger` remains at zero violations and zero gap.
+- `GodToolsTests.ParsesEveryKindWithItsDefaults`: now also verifies `disease@750` and `outbreak@900:45x6` intervention parsing.
+- `EcologyAndPersonalityTests.BoldnessGeneShapesWanderFleeFightForagingAndHuntingDecisions` and `DesktopBuildResolvesEnabledMainTerrainScene`: verifies `AnimalGene.Boldness` (`[0, 1]`, recorded in `TraitCharts.OtherGenes` and `lives.csv`/`traits.csv` schema 14) leaves `0.5` founders at exact `1×` baseline multipliers, separates bold vs cautious fight/flee, foraging-under-distant-passive-threat, hunt injury-risk, and wander/flee ranges, and resolves `Assets/_Max/Scenes/Terrain.unity` for standalone macOS builds.
+
+# 28 November 2026, with Grubby neck/head eyes, distinct daughter species colours, and pause menu merge (item 33)
 
 **386 passed, 0 failed, 0 skipped** in Unity 6000.4.1f1 ([NUnit XML](Logs/TestResults/20261128T133746420792Z/results.xml)), after merging `origin/main` (`4785e9e4`, splash screen and pause/quit menu) and aligning `TraitChartsView.OnGUI` with `PauseMenu.CoversScreen`.
 

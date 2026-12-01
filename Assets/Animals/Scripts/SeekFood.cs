@@ -9,7 +9,7 @@ namespace Boreal.Animals
 {
     // One animal. The class is split into partial files by concern, all in this folder:
     // SeekFood.cs (this file) holds its identity, state, Start and Update, and its decisions; SeekFood.Energy.cs,
-    // .Senses, .Feeding, .Water, .Movement, .Danger, .Reproduction, .Genes and .LifeCycle hold the rest. Unity
+    // .Senses, .Feeding, .Water, .Movement, .Danger, .Disease, .Reproduction, .Genes and .LifeCycle hold the rest. Unity
     // knows the component by this file, so it keeps its name.
     [DisallowMultipleComponent]
     [RequireComponent(typeof(NavMeshAgent), typeof(MeshRenderer))]
@@ -226,6 +226,7 @@ namespace Boreal.Animals
                 countedAsGlowing = false;
                 glowingAnimals = Mathf.Max(0, glowingAnimals - 1);
             }
+            ClearDiseaseCount();
             // An animal removed without dying (a scene unloading, a test) takes its store out of the ledger.
             if (EnergyLedger.Enabled && !isDying && !leftTheLedger)
                 EnergyLedger.Record(EnergyFlow.LostAtDeath, -(double)currentEnergy);
@@ -239,6 +240,7 @@ namespace Boreal.Animals
         public void PrepareForAbstraction()
         {
             if (!registeredWithSpeciesManager || SpeciesManager.Instance == null) return;
+            ClearDiseaseCount();
             // Its store leaves the live animals' books with it.
             if (EnergyLedger.Enabled) EnergyLedger.Record(EnergyFlow.LostAtDeath, -(double)currentEnergy);
             leftTheLedger = true;
@@ -310,6 +312,7 @@ namespace Boreal.Animals
             UpdateStamina(deltaTime);
             UpdateWater(deltaTime);
             UpdateSnow(deltaTime);
+            TickDisease(deltaTime);
             RefreshMovementSpeed();
 
             if (currentEnergy > 0f)
@@ -689,14 +692,15 @@ namespace Boreal.Animals
             }
 
             currentState = State.Wandering;
-            Vector2 offset = Random.insideUnitCircle * wanderRadius;
+            float range = EffectiveWanderRadius;
+            Vector2 offset = Random.insideUnitCircle * range;
             Vector3 candidate = transform.position + new Vector3(offset.x, 0f, offset.y);
             ClampDestinationCandidate(ref candidate);
 
-            float sampleDistance = Mathf.Clamp(wanderRadius, 1f, 25f);
+            float sampleDistance = Mathf.Clamp(range, 1f, 25f);
             // A wader with no land near its random spot heads for the nearest land instead.
             if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, sampleDistance, DestinationAreas) ||
-                (wading && NavMesh.SamplePosition(transform.position, out hit, Mathf.Max(wanderRadius, 25f),
+                (wading && NavMesh.SamplePosition(transform.position, out hit, Mathf.Max(range, 25f),
                                                   DestinationAreas)))
             {
                 TrySetDestination(hit.position);

@@ -30,6 +30,18 @@ namespace Boreal.Animals.Tests
             Assert.AreEqual(1000f, tsunami.time);
             Assert.AreEqual(GodTools.DefaultTsunamiDuration, tsunami.duration);
             Assert.AreEqual(GodTools.DefaultTsunamiHeight, tsunami.amount);
+
+            Assert.IsTrue(GodTools.TryParse("disease@750", out GodTools.Intervention disease));
+            Assert.AreEqual(GodTools.Kind.Disease, disease.kind);
+            Assert.AreEqual(750f, disease.time);
+            Assert.AreEqual(0f, disease.duration);
+            Assert.AreEqual(3f, disease.amount);
+
+            Assert.IsTrue(GodTools.TryParse("outbreak@900:45x6", out GodTools.Intervention outbreak));
+            Assert.AreEqual(GodTools.Kind.Disease, outbreak.kind);
+            Assert.AreEqual(900f, outbreak.time);
+            Assert.AreEqual(45f, outbreak.duration);
+            Assert.AreEqual(6f, outbreak.amount);
         }
 
         [Test]

@@ -24,6 +24,21 @@ namespace Boreal.Animals
         public string PerkDescription => perks;
         public int HarmfulMutations => harmfulMutations;
         public bool HasPerk(AnimalPerk perk) => genome != null && genome.IsValid && genome.HasPerk(perk);
+
+        [Header("Personality")]
+        [Tooltip("Inherited (the boldness gene, 0 cautious to 1 bold, item 17). Shapes threat tolerance, fight-vs-flee " +
+                 "thresholds, hunt injury risk and wander range; newborns add a small non-heritable temperament offset.")]
+        [Range(0f, 1f)] public float boldness = 0.5f;
+        [System.NonSerialized] private float personalityJitter;
+        public float EffectiveBoldness => Mathf.Clamp01(boldness + personalityJitter);
+        public float EffectiveWanderRadius => wanderRadius * Mathf.Lerp(0.65f, 1.35f, EffectiveBoldness);
+        public float EffectiveFleeDistance => fleeDistance * Mathf.Lerp(1.2f, 0.8f, EffectiveBoldness);
+
+        public static string DescribeBoldness(float value) =>
+            value < 0.35f ? "cautious" : value > 0.65f ? "bold" : "balanced";
+
+        internal void RollBirthTemperament() => personalityJitter = Random.Range(-0.06f, 0.06f);
+
         private BodyPlanEffects bodyEffects = BodyPlanEffects.None;
         private PerkEffects perkEffects = PerkEffects.None;
 
@@ -118,6 +133,7 @@ namespace Boreal.Animals
             captured[AnimalGene.MarkerB] = 0.5f;
             captured[AnimalGene.MarkerC] = 0.5f;
             captured[AnimalGene.AgeingOnset] = ageingOnset;
+            captured[AnimalGene.Boldness] = boldness;
             return captured;
         }
 
@@ -148,6 +164,7 @@ namespace Boreal.Animals
             litterSize = genome[AnimalGene.LitterSize];
             nocturnality = genome[AnimalGene.Nocturnality];
             nightVision = genome[AnimalGene.NightVision];
+            boldness = genome[AnimalGene.Boldness];
             harmfulMutations = genome.HarmfulMutations;
         }
     }

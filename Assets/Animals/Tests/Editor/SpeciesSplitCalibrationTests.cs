@@ -119,6 +119,7 @@ namespace Boreal.Animals.Tests
             founder[AnimalGene.MutationRate] = 1f;
             founder[AnimalGene.Nocturnality] = 0.35f;
             founder[AnimalGene.NightVision] = 0.2f;
+            founder[AnimalGene.Boldness] = 0.5f;
             return founder;
         }
     }

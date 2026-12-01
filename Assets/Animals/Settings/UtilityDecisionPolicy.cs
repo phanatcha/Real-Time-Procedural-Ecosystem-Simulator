@@ -82,7 +82,7 @@ namespace Boreal.Animals
                 return FleeFire(perception);
             }
 
-            if (enableFightOrFlight && perception.HasThreats)
+            if (enableFightOrFlight && ShouldRespondToThreats(self, perception))
             {
                 return DecideThreatResponse(self, perception);
             }
@@ -199,6 +199,25 @@ namespace Boreal.Animals
             return new AnimalDecision(AgentIntent.Flee, fleeDirection: away, fromFire: true);
         }
 
+        // Founders (boldness 0.5) and cautious animals react to every perceived threat as before; bold animals (> 0.5)
+        // keep feeding, drinking or courting past unengaged threats near the outer edge of vision until one closes in or
+        // starts actively hunting them (item 17).
+        static bool ShouldRespondToThreats(SeekFood self, AnimalPerception perception)
+        {
+            if (!perception.HasThreats) return false;
+            float boldness = self != null ? self.EffectiveBoldness : 0.5f;
+            if (boldness <= 0.5f) return true;
+
+            float alertDistance = Mathf.Lerp(1f, 0.55f, (boldness - 0.5f) * 2f) *
+                                  Mathf.Max(0.01f, self != null ? self.visionRadius : 100f);
+            foreach (AnimalThreat threat in perception.threats)
+            {
+                if (threat.attacker == null || !self.IsOtherLivingAnimal(threat.attacker)) continue;
+                if (threat.isActivelyHunting || threat.distance <= alertDistance) return true;
+            }
+            return false;
+        }
+
         AnimalDecision DecideThreatResponse(SeekFood self, AnimalPerception perception)
         {
             float strongestThreatPower = 0f;
@@ -252,11 +271,15 @@ namespace Boreal.Animals
             float combinedThreatPower = strongestThreatPower +
                                         Mathf.Max(0f, totalThreatPower - strongestThreatPower) *
                                         additionalAttackerContribution;
+            float boldness = self != null ? self.EffectiveBoldness : 0.5f;
+            float boldnessThresholdScale = Mathf.Lerp(1.25f, 0.75f, boldness);
             float selfCombatPower = self.GetCombatPower();
             float powerRatio = selfCombatPower / Mathf.Max(0.01f, combinedThreatPower);
-            float requiredFightPowerRatio = self.IsFightingThreat(primaryThreat)
+            float baseFightRatio = self.IsFightingThreat(primaryThreat)
                 ? Mathf.Max(0f, fightPowerRatio - fightContinuationHysteresis)
                 : fightPowerRatio;
+            float requiredFightPowerRatio = baseFightRatio * boldnessThresholdScale;
+            float requiredDesperateRatio = desperateFightPowerRatio * boldnessThresholdScale;
 
             float speedAdvantage = self.GetCurrentMovementSpeed() /
                                    Mathf.Max(0.01f, self.GetCurrentMovementSpeed() + fastestThreatSpeed);
@@ -284,7 +307,7 @@ namespace Boreal.Animals
                                           fleeDirection: fleeDirection.normalized);
             }
 
-            if (powerRatio >= desperateFightPowerRatio)
+            if (powerRatio >= requiredDesperateRatio)
             {
                 return new AnimalDecision(AgentIntent.FightThreat, preyTarget: primaryThreat);
             }
@@ -368,7 +391,8 @@ namespace Boreal.Animals
             float travelTime = distance / self.GetCurrentMovementSpeed();
             float travelCost = travelTime * self.CurrentEnergyDrainPerSecond * travelEnergyWeight;
             float preySizeMultiplier = CalculateSizeIntimidationMultiplier(GetRelativeSizeRatio(self, prey));
-            float injuryRisk = prey.strength * preySizeMultiplier * injuryRiskWeight *
+            float boldnessRiskScale = Mathf.Lerp(1.5f, 0.5f, self != null ? self.EffectiveBoldness : 0.5f);
+            float injuryRisk = prey.strength * preySizeMultiplier * injuryRiskWeight * boldnessRiskScale *
                                Mathf.Clamp01(prey.currentHealth / Mathf.Max(0.01f, prey.maxHealth));
 
             return digestibleCarcassEnergy - attackCost - staminaShortfall - travelCost - injuryRisk;

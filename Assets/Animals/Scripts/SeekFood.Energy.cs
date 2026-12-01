@@ -72,7 +72,8 @@ namespace Boreal.Animals
             (thermalResponse != null ? thermalResponse.EnergyDrainMultiplier : 1f) *
             (inWater ? waterMovement.EnergyMultiplier(bodyEffects.swimmingAbility) : 1f) *
             (inDeadZone ? SeaBiomeMap.CurrentRules.deadZoneEnergyCost : 1f) *
-            (1f + Mathf.Max(0f, smokeUpkeepCost) * smokeFelt);
+            (1f + Mathf.Max(0f, smokeUpkeepCost) * smokeFelt) *
+            DiseaseEnergyMultiplier;
 
         // The energy ledger (item 61): the store as the ledger last saw it. Every change the simulation makes goes
         // through SetEnergy, so a difference at the start of a frame is a change nothing accounted for.

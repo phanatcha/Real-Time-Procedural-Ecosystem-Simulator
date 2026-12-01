@@ -33,6 +33,7 @@ namespace Boreal.Animals
             public float torpor;
             public float mutationRate;
             public float litter;
+            public float boldness;
             public float harmfulMutations;
         }
 
@@ -306,6 +307,8 @@ namespace Boreal.Animals
             if (day.Length > 0) text.Append(day.TrimStart()).Append('\n');
             string fire = DescribeWildfires(manager);
             if (fire.Length > 0) text.Append(fire).Append('\n');
+            string disease = DescribeDisease(manager);
+            if (disease.Length > 0) text.Append(disease).Append('\n');
 
             bool seaCeiling = manager.seaPopulationCeiling > 0;
             string ceiling = manager.populationCeiling <= 0 ? ""
@@ -320,8 +323,11 @@ namespace Boreal.Animals
             string buried = foodSpawner != null && foodSpawner.BuriedPlantCount > 0
                 ? $", {foodSpawner.BuriedPlantCount} under snow"
                 : "";
+            string fertilised = foodSpawner != null && foodSpawner.FertilisedSiteCount > 0
+                ? $", {foodSpawner.FertilisedSiteCount} fertilised"
+                : "";
             string plants = foodSpawner != null
-                ? $"    <b>Plants</b> {foodSpawner.ShownPlantCount} shown{buried}{DescribeSeaPlants()}"
+                ? $"    <b>Plants</b> {foodSpawner.ShownPlantCount} shown{buried}{fertilised}{DescribeSeaPlants()}"
                 : "";
             string tiles = habitatNavigation != null ? $"    <b>Walkable tiles</b> {habitatNavigation.NavigableTileCount}" : "";
             string offscreen = manager.OffscreenPopulation != null ? $"    <b>Off-screen</b> {manager.OffscreenTotal}" : "";
@@ -385,6 +391,7 @@ namespace Boreal.Animals
                 torpor = record.torpor,
                 mutationRate = record.mutationRate,
                 litter = record.litterSize,
+                boldness = record.boldness,
                 harmfulMutations = record.harmfulMutations
             };
             if (!traitsWhenFirstSeen.TryGetValue(largest, out Traits first))
@@ -407,7 +414,8 @@ namespace Boreal.Animals
                         $"breeds at {100f * now.breedingThreshold:0}% energy " +
                         $"{Signed(100f * (now.breedingThreshold - first.breedingThreshold), "0")}   " +
                         $"torpor {now.torpor:0.00} {Signed(now.torpor - first.torpor, "0.00")}   " +
-                        $"litter {now.litter:0.00} {Signed(now.litter - first.litter, "0.00")}");
+                        $"litter {now.litter:0.00} {Signed(now.litter - first.litter, "0.00")}   " +
+                        $"boldness {now.boldness:0.00} {Signed(now.boldness - first.boldness, "0.00")}");
             text.Append($"\n   perks: {AnimalPerks.DescribeShares(record.perkShares)}");
             text.Append($"\n   active: {DescribeChronotypes(manager, largest)}");
             text.Append($"\n   hunters: {DescribeHunters(manager, largest, record.predationDeaths)}");
@@ -471,6 +479,21 @@ namespace Boreal.Animals
             string burned = fires.BurnedHectares > 0f ? $", {fires.BurnedHectares:0.0} ha burned in this world" : "";
             string deaths = killed > 0 ? $", {killed} animal{(killed == 1 ? "" : "s")} killed by fire" : "";
             return $"<b>Wildfire</b> <color={colour}>{GodTools.DescribeFireWeather(director)}</color>{burned}{deaths}";
+        }
+
+        static string DescribeDisease(SpeciesManager manager)
+        {
+            if (SeekFood.ActiveInfectedCount <= 0 && manager.TotalInfections <= 0) return "";
+            int infected = 0, immune = 0;
+            foreach (SeekFood animal in manager.ActiveAgents)
+            {
+                if (animal == null || !animal.IsAlive) continue;
+                if (animal.IsInfected) infected++;
+                else if (animal.IsImmune) immune++;
+            }
+            string colour = infected > 0 ? "#c6e868" : "#a8c098";
+            return $"<b>Disease</b> <color={colour}>{infected} ill, {immune} immune</color> " +
+                   $"({manager.TotalInfections} case{(manager.TotalInfections == 1 ? "" : "s")} in this world)";
         }
 
         static string DescribeSeason()

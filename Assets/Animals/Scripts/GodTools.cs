@@ -9,20 +9,21 @@ using UnityEngine.InputSystem;
 
 namespace Boreal.Animals
 {
-    // God tools (item 31): a drought, dropped food, a mass extinction, a burst of mutation, a wildfire (item 79) and a
-    // tsunami (item 77), from buttons on a panel (K shows or hides it) or scheduled at a simulated time for experiments.
-    // Every use is recorded as an event with the Species Manager, which the run recorder saves.
+    // God tools (item 31): a drought, dropped food, a mass extinction, a burst of mutation, a wildfire (item 79), a
+    // tsunami (item 77) and a contagious disease outbreak (item 50), from buttons on a panel (K shows or hides it) or
+    // scheduled at a simulated time for experiments. Every use is recorded as an event with the Species Manager, which
+    // the run recorder saves.
     [DisallowMultipleComponent]
     public sealed class GodTools : MonoBehaviour
     {
-        public enum Kind { Drought, Food, Extinction, Mutation, Fire, Tsunami }
+        public enum Kind { Drought, Food, Extinction, Mutation, Fire, Tsunami, Disease }
 
         // One scheduled or running intervention. Duration and amount mean different things per kind: a drought
         // multiplies plant regrowth by amount for duration seconds; food drops amount plants; an extinction kills
         // the share amount of the animals; mutation multiplies every mutation chance by amount for duration seconds; a
         // fire is a wildfire with amount ignition points that burns out by itself, or is put out after duration seconds
         // if that is above 0 (item 79); a tsunami draws the sea back then sends an amount-metre crest onto the coast
-        // over duration seconds (item 77).
+        // over duration seconds (item 77); a disease outbreak infects amount nearby animals (item 50).
         [Serializable]
         public struct Intervention
         {
@@ -41,6 +42,8 @@ namespace Boreal.Animals
                     Kind.Fire => $"wildfire with {amount:0} ignition point{(amount >= 1.5f ? "s" : "")}" +
                                  (duration > 0f ? $", put out after {duration:0} s" : ""),
                     Kind.Tsunami => $"tsunami: {amount:0.#} m wave over {duration:0} s",
+                    Kind.Disease => $"disease outbreak: {amount:0} animal{(amount >= 1.5f ? "s" : "")} infected" +
+                                    (duration > 0f ? $" ({duration:0} s illness)" : ""),
                     _ => $"mutation chances x{amount:0.#} for {duration:0} s"
                 };
                 return $"{what} at {time:0} s";
@@ -99,6 +102,7 @@ namespace Boreal.Animals
             if (atParts.Length != 2) return false;
             string name = atParts[0].Trim();
             if (string.Equals(name, "wildfire", StringComparison.OrdinalIgnoreCase)) name = nameof(Kind.Fire);
+            if (string.Equals(name, "outbreak", StringComparison.OrdinalIgnoreCase)) name = nameof(Kind.Disease);
             if (int.TryParse(name, out _) || !Enum.TryParse(name, true, out Kind kind) || !Enum.IsDefined(typeof(Kind), kind))
                 return false;
 
@@ -110,6 +114,7 @@ namespace Boreal.Animals
                 Kind.Extinction => 0.5f,
                 Kind.Fire => 1f,
                 Kind.Tsunami => DefaultTsunamiHeight,
+                Kind.Disease => 3f,
                 _ => 4f
             };
             float duration = kind == Kind.Drought ? 200f
@@ -130,6 +135,7 @@ namespace Boreal.Animals
             if (amount < 0f || duration < 0f) return false;
             if (kind == Kind.Extinction) amount = Mathf.Clamp01(amount);
             if (kind == Kind.Fire) amount = Mathf.Clamp(Mathf.Round(amount), 1f, 20f);
+            if (kind == Kind.Disease) amount = Mathf.Clamp(Mathf.Round(amount), 1f, 50f);
             if (kind == Kind.Tsunami)
             {
                 amount = Mathf.Clamp(amount, 0.5f, FreshWater.MaxSeaRise);
@@ -221,6 +227,14 @@ namespace Boreal.Animals
                     tsunamiAnimalsSwept = 0;
                     UpdateTsunami(manager, 0f);
                     break;
+                case Kind.Disease:
+                    Vector3 epicentre = outbreakAtCamera ? FireInFrontOfCamera() : FireAmongTheAnimals(manager);
+                    outbreakAtCamera = false;
+                    int infected = StartOutbreak(manager, epicentre, Mathf.Max(1, Mathf.RoundToInt(intervention.amount)),
+                                                 intervention.duration);
+                    detail = $"disease outbreak: {infected} animal{(infected == 1 ? "" : "s")} infected near " +
+                             $"x {epicentre.x:0} z {epicentre.z:0} at {intervention.time:0} s";
+                    break;
             }
             manager.RecordEvent(intervention.kind.ToString().ToLowerInvariant(), detail);
         }
@@ -246,6 +260,41 @@ namespace Boreal.Animals
         }
 
         bool fireAtCamera;
+        bool outbreakAtCamera;
+
+        // Infects up to count living animals closest to epicentre (item 50), returning how many were infected.
+        public static int StartOutbreak(SpeciesManager manager, Vector3 epicentre, int count, float customDuration = 0f)
+        {
+            if (manager == null || count <= 0) return 0;
+            List<SeekFood> candidates = new List<SeekFood>();
+            foreach (SeekFood animal in manager.ActiveAgents)
+            {
+                if (animal != null && animal.IsAlive && !animal.IsInfected) candidates.Add(animal);
+            }
+            candidates.Sort((a, b) =>
+                (a.transform.position - epicentre).sqrMagnitude.CompareTo((b.transform.position - epicentre).sqrMagnitude));
+            int infected = 0;
+            for (int i = 0; i < candidates.Count && infected < count; i++)
+            {
+                if (candidates[i].Infect(customDuration, force: true)) infected++;
+            }
+            return infected;
+        }
+
+        public static int CureAll(SpeciesManager manager)
+        {
+            if (manager == null) return 0;
+            int cured = 0;
+            foreach (SeekFood animal in manager.ActiveAgents)
+            {
+                if (animal != null && animal.IsInfected)
+                {
+                    animal.Cure(grantImmunity: false);
+                    cured++;
+                }
+            }
+            return cured;
+        }
 
         // The point the panel's wildfire button aims at.
         Vector3 FireInFrontOfCamera()
@@ -307,8 +356,9 @@ namespace Boreal.Animals
             if (droughtEndsAt >= 0f && foodSpawner != null) { foodSpawner.growthMultiplier = 1f; ended = true; }
             if (mutationEndsAt >= 0f && manager != null) { manager.mutationMultiplier = 1f; ended = true; }
             if (tsunamiStartedAt >= 0f) { ClearTsunami(); ended = true; }
+            if (manager != null && CureAll(manager) > 0) ended = true;
             droughtEndsAt = mutationEndsAt = -1f;
-            if (ended && manager != null) manager.RecordEvent("end", "drought, mutation and tsunami effects ended early");
+            if (ended && manager != null) manager.RecordEvent("end", "drought, mutation, tsunami and disease effects ended early");
         }
 
         void ClearTsunami()
@@ -465,7 +515,7 @@ namespace Boreal.Animals
             }
 
             const float Width = 300f;
-            float height = 294f + 18f * Mathf.Min(scheduled.Count, 4);
+            float height = 318f + 18f * Mathf.Min(scheduled.Count, 4);
             Rect panel = new Rect(Screen.width - Width - 10f, Screen.height - height - 10f, Width, height);
             GUI.Box(panel, "<b>God tools</b>   K: hide", boxStyle);
             GUILayout.BeginArea(new Rect(panel.x + 8f, panel.y + 26f, panel.width - 16f, panel.height - 30f));
@@ -475,7 +525,12 @@ namespace Boreal.Animals
             if (GUILayout.Button("Mutation chances x4 for 300 s")) Apply(Kind.Mutation, 300f, 4f);
             if (GUILayout.Button($"Tsunami: {DefaultTsunamiHeight:0.#} m coastal wave for {DefaultTsunamiDuration:0} s"))
                 Apply(Kind.Tsunami, DefaultTsunamiDuration, DefaultTsunamiHeight);
-            if (GUILayout.Button("End the drought, mutation and tsunami effects")) EndEffects();
+            if (GUILayout.Button("Disease outbreak: infect 3 animals near camera"))
+            {
+                outbreakAtCamera = true;
+                Apply(Kind.Disease, 0f, 3f);
+            }
+            if (GUILayout.Button("End drought, mutation, tsunami and disease")) EndEffects();
             if (GUILayout.Button($"Wildfire {fireDistance:0} m in front of the camera"))
             {
                 fireAtCamera = true;
@@ -486,7 +541,9 @@ namespace Boreal.Animals
             if (droughtEndsAt >= 0f) status += $"drought, {Mathf.Max(0f, droughtEndsAt - Time.time):0} s left   ";
             if (mutationEndsAt >= 0f) status += $"mutation x{manager.mutationMultiplier:0.#}, {Mathf.Max(0f, mutationEndsAt - Time.time):0} s left   ";
             if (tsunamiStartedAt >= 0f)
-                status += $"tsunami {WorldDay.SurgeOffset:+0.0;-0.0} m, {Mathf.Max(0f, tsunamiStartedAt + tsunamiDuration - Time.time):0} s left";
+                status += $"tsunami {WorldDay.SurgeOffset:+0.0;-0.0} m, {Mathf.Max(0f, tsunamiStartedAt + tsunamiDuration - Time.time):0} s left   ";
+            if (SeekFood.ActiveInfectedCount > 0)
+                status += $"outbreak: {SeekFood.ActiveInfectedCount} ill";
             GUILayout.Label(status.Length > 0 ? status : "no effect running", boxStyle.fontSize > 0 ? GUI.skin.label : GUI.skin.label);
             NaturalEventDirector natural = NaturalEventDirector.Active;
             if (natural != null) GUILayout.Label(DescribeFireWeather(natural));
